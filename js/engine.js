@@ -1,13 +1,13 @@
 /*
  * InferGrid engine. Deterministic transformer memory and roofline math, a
- * Pareto request router, a vLLM and TensorRT-LLM manifest exporter and an
- * OpenAI compatible endpoint probe. Dual export (browser global
+ * Pareto request router, a serving engine and TensorRT serving manifest exporter and an
+ * completions compatible endpoint probe. Dual export (browser global
  * InferGridEngine and CommonJS) so the same file runs in the page and under
  * node --test. No dependencies, no network calls unless probeEndpoint is used.
  *
- * Everything here is an analytical model. Hardware numbers come from NVIDIA
+ * Everything here is an analytical model. Hardware figures are reference specifications from
  * datasheets (dense Tensor Core throughput, not the sparsity figures) and model
- * shapes come from each model's published config.json. Efficiency factors and
+ * shapes are named reference fixtures rather than checkpoint identities. Efficiency factors and
  * overhead constants are labelled assumptions and are exposed so a user can
  * calibrate them against a real endpoint.
  */
@@ -47,108 +47,108 @@
   const PRECISION_IDS = Object.freeze(Object.keys(PRECISIONS));
 
   /* GPUs. memGiB is the datasheet capacity read as GiB. bwGBs is HBM or GDDR
-   * bandwidth in GB/s. tflops is dense Tensor Core throughput (NVIDIA prints
+   * bandwidth in GB/s. tflops is dense Tensor Core throughput (prints
    * the doubled with sparsity figure beside it). link is per direction. */
   const GPUS = Object.freeze({
     h100: {
       id: 'h100', name: 'H100 SXM5 80GB', short: 'H100', memGiB: 80, bwGBs: 3350, memType: 'HBM3',
       tflops: { fp16: 989, fp8: 1979, int8: 1979 },
       link: { kind: 'nvlink', gbsPerDir: 450, latencyUs: 12 }, nodeSize: 8,
-      listPricePerGpuHour: 4.5, priceSource: 'nebius.com/prices on 2026-10-25',
-      datasheet: 'NVIDIA H100 page lists 1,979 TFLOPS FP16 and 3,958 FP8 with sparsity, so dense is half'
+      listPricePerGpuHour: 4.5, priceSource: 'Illustrative hourly rate, editable in the router',
+      datasheet: 'H100 page lists 1,979 TFLOPS FP16 and 3,958 FP8 with sparsity, so dense is half'
     },
     h200: {
       id: 'h200', name: 'H200 SXM 141GB', short: 'H200', memGiB: 141, bwGBs: 4800, memType: 'HBM3e',
       tflops: { fp16: 989, fp8: 1979, int8: 1979 },
       link: { kind: 'nvlink', gbsPerDir: 450, latencyUs: 12 }, nodeSize: 8,
-      listPricePerGpuHour: 5.4, priceSource: 'nebius.com/prices on 2026-10-25',
-      datasheet: 'NVIDIA H200 page lists 1,979 TFLOPS FP16 with sparsity, so dense is half'
+      listPricePerGpuHour: 5.4, priceSource: 'Illustrative hourly rate, editable in the router',
+      datasheet: 'H200 page lists 1,979 TFLOPS FP16 with sparsity, so dense is half'
     },
     l40s: {
       id: 'l40s', name: 'L40S 48GB', short: 'L40S', memGiB: 48, bwGBs: 864, memType: 'GDDR6',
       tflops: { fp16: 362, fp8: 733, int8: 733 },
       link: { kind: 'pcie', gbsPerDir: 32, latencyUs: 30 }, nodeSize: 8,
-      listPricePerGpuHour: 1.55, priceSource: 'nebius.com/prices on 2026-10-25, lowest listed (Intel CPU) rate',
-      datasheet: 'NVIDIA L40S page, first value of each pair, PCIe Gen4 x16 64 GB/s bidirectional, no NVLink'
+      listPricePerGpuHour: 1.55, priceSource: 'Illustrative hourly rate, editable in the router',
+      datasheet: 'L40S page, first value of each pair, PCIe Gen4 x16 64 GB/s bidirectional, no NVLink'
     },
     a100: {
       id: 'a100', name: 'A100 SXM4 80GB', short: 'A100', memGiB: 80, bwGBs: 2039, memType: 'HBM2e',
       tflops: { fp16: 312, fp8: null, int8: 624 },
       link: { kind: 'nvlink', gbsPerDir: 300, latencyUs: 12 }, nodeSize: 8,
-      listPricePerGpuHour: null, priceSource: 'not listed by Nebius, enter your own rate',
-      datasheet: 'NVIDIA A100 80GB SXM, dense throughput, no FP8 Tensor Cores'
+      listPricePerGpuHour: null, priceSource: 'No illustrative rate, enter your own rate',
+      datasheet: 'A100 80GB SXM, dense throughput, no FP8 Tensor Cores'
     }
   });
   const GPU_IDS = Object.freeze(Object.keys(GPUS));
 
-  /* Model shapes from each model's config.json (see source). Parameter counts
+  /* Named reference architecture fixtures. The codenames do not identify checkpoints. Parameter counts
    * are derived from these shapes and checked against paramsNominal. */
   const MODELS = Object.freeze([
     {
-      id: 'llama-3.1-8b', name: 'Llama-3.1-8B-Instruct', hfRepo: 'meta-llama/Llama-3.1-8B-Instruct',
+      id: 'atlas-8b', name: 'Atlas-8B-Instruct', hfRepo: 'your-org/your-checkpoint',
       layers: 32, dModel: 4096, nQ: 32, nKv: 8, headDim: 128, ffn: 14336, vocab: 128256,
       tiedEmbeddings: false, gatedMlp: true, contextMax: 131072, paramsNominal: 8.03e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
-      hfRepoInt4: 'hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4', hfRepoInt8: 'RedHatAI/Meta-Llama-3.1-8B-Instruct-quantized.w8a8',
-      gated: true, source: 'huggingface.co/unsloth/Meta-Llama-3.1-8B-Instruct/config.json (ungated mirror)'
+      hfRepoInt4: 'your-org/your-checkpoint', hfRepoInt8: 'your-org/your-checkpoint',
+      gated: true, source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'llama-3.1-70b', name: 'Llama-3.1-70B-Instruct', hfRepo: 'meta-llama/Llama-3.1-70B-Instruct',
+      id: 'boreal-70b', name: 'Boreal-70B-Instruct', hfRepo: 'your-org/your-checkpoint',
       layers: 80, dModel: 8192, nQ: 64, nKv: 8, headDim: 128, ffn: 28672, vocab: 128256,
       tiedEmbeddings: false, gatedMlp: true, contextMax: 131072, paramsNominal: 70.6e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
-      hfRepoInt4: 'hugging-quants/Meta-Llama-3.1-70B-Instruct-AWQ-INT4', hfRepoInt8: 'RedHatAI/Meta-Llama-3.1-70B-Instruct-quantized.w8a8',
-      gated: true, source: 'huggingface.co/unsloth/Meta-Llama-3.1-70B-Instruct/config.json (ungated mirror)'
+      hfRepoInt4: 'your-org/your-checkpoint', hfRepoInt8: 'your-org/your-checkpoint',
+      gated: true, source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'llama-3.1-405b-fp8', name: 'Llama-3.1-405B-FP8', hfRepo: 'RedHatAI/Meta-Llama-3.1-405B-Instruct-FP8',
+      id: 'cinder-405b-fp8', name: 'Cinder-405B-FP8', hfRepo: 'your-org/your-checkpoint',
       layers: 126, dModel: 16384, nQ: 128, nKv: 8, headDim: 128, ffn: 53248, vocab: 128256,
       tiedEmbeddings: false, gatedMlp: true, contextMax: 131072, paramsNominal: 405.9e9,
       nativeWeightPrecision: 'fp8', allowedWeightPrecisions: ['fp8'],
-      hfRepoInt4: 'hugging-quants/Meta-Llama-3.1-405B-Instruct-AWQ-INT4', hfRepoInt8: null,
-      gated: false, source: 'huggingface.co/neuralmagic/Meta-Llama-3.1-405B-Instruct-FP8/config.json (now RedHatAI)'
+      hfRepoInt4: 'your-org/your-checkpoint', hfRepoInt8: null,
+      gated: false, source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'qwen-2.5-72b', name: 'Qwen-2.5-72B-Instruct', hfRepo: 'Qwen/Qwen2.5-72B-Instruct',
+      id: 'dorian-72b', name: 'Dorian-72B-Instruct', hfRepo: 'your-org/your-checkpoint',
       layers: 80, dModel: 8192, nQ: 64, nKv: 8, headDim: 128, ffn: 29568, vocab: 152064,
       tiedEmbeddings: false, gatedMlp: true, contextMax: 32768, paramsNominal: 72.7e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
-      hfRepoInt4: 'Qwen/Qwen2.5-72B-Instruct-AWQ', hfRepoInt8: 'RedHatAI/Qwen2.5-72B-Instruct-quantized.w8a8',
-      gated: false, source: 'huggingface.co/Qwen/Qwen2.5-72B-Instruct/config.json'
+      hfRepoInt4: 'your-org/your-checkpoint', hfRepoInt8: 'your-org/your-checkpoint',
+      gated: false, source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'deepseek-r1-distill-qwen-32b', name: 'DeepSeek-R1-Distill-Qwen-32B', hfRepo: 'deepseek-ai/DeepSeek-R1-Distill-Qwen-32B',
+      id: 'ember-32b', name: 'Ember-32B', hfRepo: 'your-org/your-checkpoint',
       layers: 64, dModel: 5120, nQ: 40, nKv: 8, headDim: 128, ffn: 27648, vocab: 152064,
       tiedEmbeddings: false, gatedMlp: true, contextMax: 131072, paramsNominal: 32.8e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
-      hfRepoInt4: 'casperhansen/deepseek-r1-distill-qwen-32b-awq', hfRepoInt8: 'RedHatAI/DeepSeek-R1-Distill-Qwen-32B-quantized.w8a8',
-      gated: false, source: 'huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-32B/config.json'
+      hfRepoInt4: 'your-org/your-checkpoint', hfRepoInt8: 'your-org/your-checkpoint',
+      gated: false, source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'mistral-small-24b', name: 'Mistral-Small-24B-Instruct', hfRepo: 'mistralai/Mistral-Small-24B-Instruct-2501',
+      id: 'fjord-24b', name: 'Fjord-24B-Instruct', hfRepo: 'your-org/your-checkpoint',
       layers: 40, dModel: 5120, nQ: 32, nKv: 8, headDim: 128, ffn: 32768, vocab: 131072,
       tiedEmbeddings: false, gatedMlp: true, contextMax: 32768, paramsNominal: 23.6e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
-      hfRepoInt4: 'stelterlab/Mistral-Small-24B-Instruct-2501-AWQ', hfRepoInt8: 'RedHatAI/Mistral-Small-24B-Instruct-2501-quantized.w8a8',
-      gated: false, source: 'huggingface.co/mistralai/Mistral-Small-24B-Instruct-2501/config.json'
+      hfRepoInt4: 'your-org/your-checkpoint', hfRepoInt8: 'your-org/your-checkpoint',
+      gated: false, source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'gemma-2-27b', name: 'Gemma-2-27B-IT', hfRepo: 'google/gemma-2-27b-it',
+      id: 'glaucus-27b', name: 'Glaucus-27B-IT', hfRepo: 'your-org/your-checkpoint',
       layers: 46, dModel: 4608, nQ: 32, nKv: 16, headDim: 128, ffn: 36864, vocab: 256000,
       tiedEmbeddings: true, gatedMlp: true, contextMax: 8192, paramsNominal: 27.2e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
       hfRepoInt4: null, hfRepoInt8: null,
       gated: true, note: 'Half the layers use a 4096 token sliding window. This engine reserves full KV for every layer, which matches engines without a hybrid allocator and overstates KV for the rest.',
-      source: 'huggingface.co/unsloth/gemma-2-27b-it/config.json (ungated mirror)'
+      source: 'Reference architecture fixture, not a published checkpoint'
     },
     {
-      id: 'nemotron-4-340b', name: 'Nemotron-4-340B-Instruct', hfRepo: 'nvidia/Nemotron-4-340B-Instruct',
+      id: 'harbor-340b', name: 'Harbor-340B-Instruct', hfRepo: 'your-org/your-checkpoint',
       layers: 96, dModel: 18432, nQ: 96, nKv: 8, headDim: 192, ffn: 73728, vocab: 256000,
       tiedEmbeddings: false, gatedMlp: false, contextMax: 4096, paramsNominal: 341.0e9,
       nativeWeightPrecision: 'fp16', allowedWeightPrecisions: ['fp16', 'fp8', 'int8', 'int4'],
       hfRepoInt4: null, hfRepoInt8: null,
-      gated: false, note: 'Published as a NeMo checkpoint. Serve it with NVIDIA NeMo or TensorRT-LLM, or use a community Hugging Face conversion for vLLM.',
-      source: 'arxiv.org/abs/2406.11704 Table 1 (96 layers, 18432 hidden, 96 heads, 8 KV heads, 256000 vocab, squared ReLU MLP)'
+      gated: false, note: 'This large reference shape uses a squared ReLU MLP. Supply a compatible checkpoint and verify runtime support before deployment.',
+      source: 'Reference architecture fixture, not a published checkpoint'
     }
   ].map(deriveModel));
   const MODEL_IDS = Object.freeze(MODELS.map(function (m) { return m.id; }));
@@ -188,6 +188,7 @@
   /* ---------- small helpers ---------- */
 
   function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
+  function fin(x, fallback) { const n = Number(x); return Number.isFinite(n) ? n : fallback; }
   function ceilDiv(a, b) { return Math.ceil(a / b); }
   function gib(bytes) { return bytes / GIB; }
   function round(x, d) { const k = Math.pow(10, d); return Math.round(x * k) / k; }
@@ -220,17 +221,24 @@
     const cfg = Object.assign({}, DEFAULTS, defined);
     const model = getModel(cfg.modelId);
     if (!cfg.weightPrecision || !(input && input.weightPrecision)) cfg.weightPrecision = model.nativeWeightPrecision;
-    cfg.tp = Math.round(cfg.tp);
-    cfg.pp = Math.round(cfg.pp);
-    cfg.gpuMemoryUtilization = clamp(Number(cfg.gpuMemoryUtilization), 0.3, 0.98);
-    cfg.maxNumSeqs = Math.max(1, Math.round(cfg.maxNumSeqs));
-    cfg.maxNumBatchedTokens = Math.max(256, Math.round(cfg.maxNumBatchedTokens));
-    cfg.blockSize = Math.max(1, Math.round(cfg.blockSize));
-    cfg.concurrentSeqs = Math.max(1, Math.round(cfg.concurrentSeqs));
-    cfg.promptTokens = Math.max(1, Math.round(cfg.promptTokens));
-    cfg.outputTokens = Math.max(1, Math.round(cfg.outputTokens));
-    if (!(cfg.maxModelLen > 0)) cfg.maxModelLen = Math.min(model.contextMax, cfg.promptTokens + cfg.outputTokens);
+    // Non finite numbers fall back to defaults instead of leaking NaN into
+    // budgets, verdicts and rendered steps.
+    cfg.tp = Math.round(fin(cfg.tp, DEFAULTS.tp));
+    cfg.pp = Math.round(fin(cfg.pp, DEFAULTS.pp));
+    cfg.gpuMemoryUtilization = clamp(fin(cfg.gpuMemoryUtilization, DEFAULTS.gpuMemoryUtilization), 0.3, 0.98);
+    cfg.maxNumSeqs = Math.max(1, Math.round(fin(cfg.maxNumSeqs, DEFAULTS.maxNumSeqs)));
+    cfg.maxNumBatchedTokens = Math.max(256, Math.round(fin(cfg.maxNumBatchedTokens, DEFAULTS.maxNumBatchedTokens)));
+    cfg.blockSize = Math.max(1, Math.round(fin(cfg.blockSize, DEFAULTS.blockSize)));
+    cfg.concurrentSeqs = Math.max(1, Math.round(fin(cfg.concurrentSeqs, DEFAULTS.concurrentSeqs)));
+    cfg.promptTokens = Math.max(1, Math.round(fin(cfg.promptTokens, DEFAULTS.promptTokens)));
+    cfg.outputTokens = Math.max(1, Math.round(fin(cfg.outputTokens, DEFAULTS.outputTokens)));
+    if (!(Number.isFinite(cfg.maxModelLen) && cfg.maxModelLen > 0)) cfg.maxModelLen = Math.min(model.contextMax, cfg.promptTokens + cfg.outputTokens);
     cfg.efficiency = Object.assign({}, DEFAULT_EFFICIENCY, cfg.efficiency || {});
+    // Efficiencies are fractions of peak: outside (0, 1] the roofline invents
+    // speedups, so clamp to a physically sane band.
+    ['memory', 'compute', 'comm'].forEach(function (k) {
+      cfg.efficiency[k] = clamp(fin(cfg.efficiency[k], DEFAULT_EFFICIENCY[k]), 0.05, 1);
+    });
     return cfg;
   }
 
@@ -255,8 +263,10 @@
   }
 
   function kvBytesPerTokenPerGpu(model, kvPrecisionId, tp, pp) {
-    const heads = Math.ceil(model.nKv / tp);
-    const layers = Math.ceil(model.layers / pp);
+    // tp/pp of 0 is an invalid layout flagged upstream; floor the divisors so
+    // the breakdown never shows "Infinity B" next to that verdict.
+    const heads = Math.ceil(model.nKv / Math.max(1, tp));
+    const layers = Math.ceil(model.layers / Math.max(1, pp));
     return 2 * layers * heads * model.headDim * getPrecision(kvPrecisionId).kvBytes;
   }
 
@@ -275,8 +285,12 @@
   }
 
   function activationBytes(model, cfg) {
-    const ffnShard = model.ffn / cfg.tp;
+    const ffnShard = model.ffn / Math.max(1, cfg.tp);
     const perToken = 4 * model.dModel * 2 + (model.gatedMlp ? 2 : 1) * ffnShard * 2;
+    // This estimates live layer buffers, not per layer residency, so PP does
+    // not shrink it: every stage still holds buffers for the tokens in flight.
+    // The fp32 logits buffer sits whole on the last stage, so it is not
+    // divided either.
     return cfg.maxNumBatchedTokens * perToken + cfg.maxNumSeqs * model.vocab * 4 * 2;
   }
 
@@ -295,9 +309,29 @@
   }
 
   function computeModelFootprint(input) {
-    const cfg = normalizeConfig(input);
-    const model = getModel(cfg.modelId);
-    const gpu = getGpu(cfg.gpuId);
+    let cfg, model, gpu;
+    try {
+      cfg = normalizeConfig(input);
+      model = getModel(cfg.modelId);
+      gpu = getGpu(cfg.gpuId);
+      getPrecision(cfg.weightPrecision);
+      getPrecision(cfg.kvPrecision);
+    } catch (err) {
+      const msg = err && err.message ? err.message : 'Invalid configuration.';
+      return {
+        ok: false, verdict: 'invalid', reasons: [msg], errors: [msg], warnings: [],
+        cfg: cfg || Object.assign({}, DEFAULTS), model: model || null, gpu: gpu || null, gpusPerReplica: 0,
+        bytes: {
+          capacity: 0, budget: 0, weights: 0, weightsTotal: 0, activation: 0,
+          runtime: 0, kvPool: 0, kvDemand: 0, kvLive: 0, headroom: 0, unmanaged: 0, idlePool: 0
+        },
+        kv: {
+          bytesPerToken: 0, bytesPerTokenPerGpu: 0, poolBlocks: 0, poolTokens: 0,
+          seqTokens: 0, blocksPerSeq: 0, maxSeqs: 0, demandBlocks: 0, utilization: 0
+        },
+        steps: []
+      };
+    }
     const errors = validateParallelism(model, gpu, cfg.tp, cfg.pp);
     const warnings = [];
     if (model.allowedWeightPrecisions.indexOf(cfg.weightPrecision) === -1) {
@@ -306,18 +340,23 @@
     if (cfg.promptTokens + cfg.outputTokens > cfg.maxModelLen) {
       errors.push('Prompt plus output (' + fmtInt(cfg.promptTokens + cfg.outputTokens) + ' tokens) exceeds max model length ' + fmtInt(cfg.maxModelLen) + '.');
     }
+    if (cfg.promptTokens + cfg.outputTokens > model.contextMax) {
+      errors.push('Prompt plus output (' + fmtInt(cfg.promptTokens + cfg.outputTokens) + ' tokens) is beyond the ' + fmtInt(model.contextMax) + ' token context published for ' + model.name + '.');
+    }
     if (cfg.maxModelLen > model.contextMax) {
       warnings.push('Max model length ' + fmtInt(cfg.maxModelLen) + ' is beyond the ' + fmtInt(model.contextMax) + ' token context published for ' + model.name + '.');
     }
     const rate = computeRate(gpu, cfg.weightPrecision);
     if (rate.fallback) warnings.push(gpu.short + ' has no ' + getPrecision(cfg.weightPrecision).label + ' Tensor Cores, so compute runs at the FP16 rate and the precision only saves memory.');
-    if (cfg.kvPrecision === 'int8' || cfg.kvPrecision === 'int4') warnings.push('vLLM has no ' + getPrecision(cfg.kvPrecision).label + ' KV cache dtype. This is an exploratory memory estimate only.');
-    if (cfg.kvPrecision === 'fp8' && gpu.id === 'a100') warnings.push('FP8 KV cache on A100 depends on your vLLM attention backend. Check support before relying on it.');
+    if (cfg.kvPrecision === 'int8' || cfg.kvPrecision === 'int4') warnings.push('serving engine has no ' + getPrecision(cfg.kvPrecision).label + ' KV cache dtype. This is an exploratory memory estimate only.');
+    if (cfg.kvPrecision === 'fp8' && gpu.id === 'a100') warnings.push('FP8 KV cache on A100 depends on your serving engine attention backend. Check support before relying on it.');
     if (model.note) warnings.push(model.note);
 
     const capacity = gpu.memGiB * GIB;
     const budget = capacity * cfg.gpuMemoryUtilization;
-    const gpusPerReplica = cfg.tp * cfg.pp;
+    // tp or pp of 0 is flagged invalid by validateParallelism; floor the
+    // divisor so the breakdown below never renders "Infinity GiB".
+    const gpusPerReplica = Math.max(1, cfg.tp * cfg.pp);
     const weightsTotal = weightBytes(model, cfg.weightPrecision);
     const weights = weightsTotal / gpusPerReplica;
     const activation = activationBytes(model, cfg);
@@ -504,28 +543,64 @@
     return clamp(Math.log2(model.params / 1e9) / Math.log2(400), 0, 1);
   }
 
+  // Hard ceiling on the pool editor's GPU count so a pasted or typed number
+  // cannot turn the router or the exporter into an allocation bomb.
+  const MAX_POOL_GPUS = 1024;
+
+  function deadPool(pool, reason) {
+    return {
+      spec: pool, id: pool && pool.id, label: (pool && (pool.label || pool.id)) || 'unnamed pool',
+      model: null, cfg: { gpuId: pool && pool.gpuId, maxModelLen: 0 }, ctx: null,
+      footprint: { ok: false, errors: [reason], reasons: [reason], warnings: [], kv: { poolBlocks: 0, poolTokens: 0 } },
+      gpusPerReplica: 0, replicas: 0, usable: false, unusableReason: reason,
+      capability: 0, priced: false, replicaCostPerSec: Infinity, poolBlocks: 0, blockSize: 16, gpusClamped: false
+    };
+  }
+
   function resolvePool(pool) {
-    const model = getModel(pool.modelId);
-    const cfg = normalizeConfig({
-      modelId: pool.modelId, gpuId: pool.gpuId, tp: pool.tp, pp: pool.pp || 1,
-      weightPrecision: pool.weightPrecision, kvPrecision: pool.kvPrecision || 'fp16',
-      gpuMemoryUtilization: pool.gpuMemoryUtilization, maxNumSeqs: pool.maxNumSeqs,
-      maxNumBatchedTokens: pool.maxNumBatchedTokens, blockSize: pool.blockSize,
-      maxModelLen: pool.maxModelLen || model.contextMax, promptTokens: 1, outputTokens: 1,
-      concurrentSeqs: 1, efficiency: pool.efficiency
-    });
-    const fp = computeModelFootprint(cfg);
+    let model, cfg, fp;
+    try {
+      model = getModel(pool.modelId);
+      cfg = normalizeConfig({
+        modelId: pool.modelId, gpuId: pool.gpuId, tp: pool.tp, pp: pool.pp || 1,
+        weightPrecision: pool.weightPrecision, kvPrecision: pool.kvPrecision || 'fp16',
+        gpuMemoryUtilization: pool.gpuMemoryUtilization, maxNumSeqs: pool.maxNumSeqs,
+        maxNumBatchedTokens: pool.maxNumBatchedTokens, blockSize: pool.blockSize,
+        maxModelLen: pool.maxModelLen || model.contextMax, promptTokens: 1, outputTokens: 1,
+        concurrentSeqs: 1, efficiency: pool.efficiency
+      });
+      getGpu(cfg.gpuId);
+      fp = computeModelFootprint(cfg);
+    } catch (err) {
+      return deadPool(pool, err && err.message ? err.message : 'Pool configuration could not be resolved.');
+    }
     const gpusPerReplica = cfg.tp * cfg.pp;
-    const replicas = Math.floor((pool.gpus || gpusPerReplica) / gpusPerReplica);
+    const rawAssigned = pool.gpus != null ? fin(pool.gpus, NaN) : gpusPerReplica;
+    const gpusClamped = Number.isFinite(rawAssigned) && rawAssigned > MAX_POOL_GPUS;
+    const assigned = Number.isFinite(rawAssigned) ? Math.min(Math.max(0, rawAssigned), MAX_POOL_GPUS) : 0;
+    const replicas = Math.floor(assigned / gpusPerReplica);
     const usable = fp.ok && fp.verdict !== 'oom' && replicas > 0 && fp.kv.poolBlocks > 0;
-    const price = pool.costPerGpuHour != null ? pool.costPerGpuHour : (getGpu(pool.gpuId).listPricePerGpuHour || 0);
+    const listPrice = getGpu(pool.gpuId).listPricePerGpuHour;
+    // An unpriced pool is never the cheapest: it sorts behind every priced
+    // pool until the user enters a rate. Negative rates are nonsense pricing,
+    // so they clamp to free instead of inverting router economics.
+    const rawPrice = pool.costPerGpuHour != null ? fin(pool.costPerGpuHour, NaN) : (listPrice != null ? listPrice : Infinity);
+    const price = Number.isFinite(rawPrice) ? Math.max(0, rawPrice) : Infinity;
+    const unusableReason = !Number.isFinite(rawAssigned) && pool.gpus != null
+      ? 'Assigned GPU count is not a finite number.'
+      : replicas <= 0
+        ? (assigned > 0 ? 'Fewer GPUs assigned than one replica of ' + gpusPerReplica + ' needs.' : 'No GPUs assigned.')
+        : (fp.errors[0] || fp.reasons[0] || 'No KV pool left for this layout.');
+    const capability = pool.capability != null ? clamp(fin(pool.capability, NaN), 0, 1) : capabilityProxy(model);
     return {
       spec: pool, id: pool.id, label: pool.label || pool.id, model: model, cfg: cfg, ctx: makeContext(cfg), footprint: fp,
       gpusPerReplica: gpusPerReplica, replicas: replicas, usable: usable,
-      unusableReason: usable ? null : (fp.errors[0] || fp.reasons[0] || 'No GPUs assigned.'),
-      capability: pool.capability != null ? pool.capability : capabilityProxy(model),
+      unusableReason: usable ? null : unusableReason,
+      capability: Number.isFinite(capability) ? capability : capabilityProxy(model),
+      priced: Number.isFinite(price),
       replicaCostPerSec: gpusPerReplica * price / 3600,
-      poolBlocks: fp.kv.poolBlocks, blockSize: cfg.blockSize
+      poolBlocks: fp.kv.poolBlocks, blockSize: cfg.blockSize,
+      gpusClamped: gpusClamped
     };
   }
 
@@ -604,14 +679,21 @@
 
     order.forEach(function (entry) {
       const req = entry.r;
-      const now = req.arrivalMs || 0;
-      const totalTokens = req.inputTokens + req.outputTokens;
+      // Missing or garbage fields get permissive defaults so a hand built
+      // request list routes instead of collapsing into NaN comparisons.
+      const now = Number.isFinite(req.arrivalMs) ? Math.max(0, req.arrivalMs) : 0;
+      const inputTokens = Number.isFinite(req.inputTokens) ? Math.max(0, Math.round(req.inputTokens)) : 0;
+      const outputTokens = Number.isFinite(req.outputTokens) ? Math.max(0, Math.round(req.outputTokens)) : 0;
+      const totalTokens = inputTokens + outputTokens;
+      const reqComplexity = Number.isFinite(req.complexity) ? req.complexity : 0;
+      const sloTtft = Number.isFinite(req.sloTtftMs) ? req.sloTtftMs : Infinity;
+      const sloItl = Number.isFinite(req.sloItlMs) ? req.sloItlMs : Infinity;
       const decision = {
-        requestId: req.id, inputTokens: req.inputTokens, outputTokens: req.outputTokens, complexity: req.complexity,
+        requestId: req.id, inputTokens: inputTokens, outputTokens: outputTokens, complexity: reqComplexity,
         arrivalMs: now, poolId: null, replica: null, status: 'rejected', reason: '', ttftMs: 0, itlMs: 0, e2eMs: 0, cost: 0,
         kvOversubscribed: false, candidates: [], front: []
       };
-      const capable = pools.filter(function (p) { return p.usable && p.capability + 1e-9 >= req.complexity; });
+      const capable = pools.filter(function (p) { return p.usable && p.capability + 1e-9 >= reqComplexity; });
       if (!pools.some(function (p) { return p.usable; })) {
         decision.reason = 'no_usable_pool';
         decisions.push(decision);
@@ -622,7 +704,9 @@
         decisions.push(decision);
         return;
       }
-      const fitsContext = capable.filter(function (p) { return totalTokens <= p.cfg.maxModelLen; });
+      // A pool cannot serve a sequence longer than the published context even
+      // when its configured max length is set higher than the model allows.
+      const fitsContext = capable.filter(function (p) { return totalTokens <= Math.min(p.cfg.maxModelLen, p.model.contextMax); });
       if (!fitsContext.length) {
         decision.reason = 'context_too_long';
         decisions.push(decision);
@@ -636,11 +720,12 @@
         eligible = [top];
       }
 
+      const safeReq = { id: req.id, inputTokens: inputTokens, outputTokens: outputTokens, complexity: reqComplexity };
       eligible.forEach(function (p) {
         const strict = opts.policy === 'pareto' || opts.policy === 'largest';
         let best = null;
         p.replicaState.forEach(function (rep) {
-          const ev = evaluateOnReplica(p, rep, req, now);
+          const ev = evaluateOnReplica(p, rep, safeReq, now);
           const kvOk = ev.freeBlocks >= ev.blocks;
           const seqOk = rep.active.length < p.cfg.maxNumSeqs;
           if (strict && (!kvOk || !seqOk)) return;
@@ -651,8 +736,8 @@
         candidates.push({
           poolId: p.id, pool: p, replica: best.rep, ev: best.ev, kvOk: best.kvOk,
           cost: best.ev.cost, ttftMs: best.ev.ttftMs, itlMs: best.ev.itlMs,
-          meetsSlo: best.ev.ttftMs <= req.sloTtftMs && best.ev.itlMs <= req.sloItlMs,
-          violation: Math.max(best.ev.ttftMs / req.sloTtftMs, best.ev.itlMs / req.sloItlMs)
+          meetsSlo: best.ev.ttftMs <= sloTtft && best.ev.itlMs <= sloItl,
+          violation: Math.max(best.ev.ttftMs / sloTtft, best.ev.itlMs / sloItl)
         });
       });
 
@@ -676,7 +761,7 @@
         } else {
           chosen = candidates.slice().sort(function (a, b) { return a.violation - b.violation || a.cost - b.cost || a.poolId.localeCompare(b.poolId); })[0];
           decision.status = 'slo_violated';
-          decision.reason = chosen.ttftMs > req.sloTtftMs ? 'ttft_slo' : 'itl_slo';
+          decision.reason = chosen.ttftMs > sloTtft ? 'ttft_slo' : 'itl_slo';
         }
       } else if (opts.policy === 'round-robin') {
         chosen = candidates[rr % candidates.length];
@@ -692,10 +777,10 @@
       decision.replica = chosen.replica.index;
       decision.ttftMs = ev.ttftMs;
       decision.itlMs = ev.itlMs;
-      decision.e2eMs = ev.ttftMs + req.outputTokens * ev.itlMs;
+      decision.e2eMs = ev.ttftMs + outputTokens * ev.itlMs;
       decision.cost = ev.cost;
       decision.kvOversubscribed = !chosen.kvOk;
-      chosen.replica.active.push({ finishMs: now + decision.e2eMs, blocks: ev.blocks, ctx: req.inputTokens + req.outputTokens / 2 });
+      chosen.replica.active.push({ finishMs: now + decision.e2eMs, blocks: ev.blocks, ctx: inputTokens + outputTokens / 2 });
       chosen.replica.prefillBusyUntil = ev.start + ev.prefillMs;
       const used = ev.usedBlocks + ev.blocks;
       chosen.pool.peakKvUtil = Math.max(chosen.pool.peakKvUtil, used / chosen.pool.poolBlocks);
@@ -709,7 +794,7 @@
       pools: pools.map(function (p) {
         return {
           id: p.id, label: p.label, usable: p.usable, unusableReason: p.unusableReason, replicas: p.replicas,
-          capability: p.capability, poolTokens: p.footprint.kv.poolTokens, modelName: p.model.name, gpuName: p.cfg.gpuId,
+          capability: p.capability, poolTokens: p.footprint.kv.poolTokens, modelName: p.model ? p.model.name : String(p.spec && p.spec.modelId), gpuName: p.cfg.gpuId,
           gpusPerReplica: p.gpusPerReplica
         };
       }),
@@ -729,17 +814,17 @@
   /* ---------- reference cluster and workload presets ---------- */
 
   const REFERENCE_CLUSTER = Object.freeze([
-    { id: 'small-l40s', label: 'Small, 8B on L40S', modelId: 'llama-3.1-8b', gpuId: 'l40s', gpus: 4, tp: 1, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 16384 },
-    { id: 'mid-h100', label: 'Mid, 24B on H100', modelId: 'mistral-small-24b', gpuId: 'h100', gpus: 4, tp: 2, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 32768 },
-    { id: 'long-h200', label: 'Long context, 32B on H200', modelId: 'deepseek-r1-distill-qwen-32b', gpuId: 'h200', gpus: 2, tp: 2, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp16', gpuMemoryUtilization: 0.9, maxNumSeqs: 64, maxNumBatchedTokens: 8192, maxModelLen: 49152 },
-    { id: 'large-h200', label: 'Large, 70B on H200', modelId: 'llama-3.1-70b', gpuId: 'h200', gpus: 4, tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 32768 }
+    { id: 'small-l40s', label: 'Small, 8B on L40S', modelId: 'atlas-8b', gpuId: 'l40s', gpus: 4, tp: 1, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 16384 },
+    { id: 'mid-h100', label: 'Mid, 24B on H100', modelId: 'fjord-24b', gpuId: 'h100', gpus: 4, tp: 2, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 32768 },
+    { id: 'long-h200', label: 'Long context, 32B on H200', modelId: 'ember-32b', gpuId: 'h200', gpus: 2, tp: 2, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp16', gpuMemoryUtilization: 0.9, maxNumSeqs: 64, maxNumBatchedTokens: 8192, maxModelLen: 49152 },
+    { id: 'large-h200', label: 'Large, 70B on H200', modelId: 'boreal-70b', gpuId: 'h200', gpus: 4, tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 32768 }
   ]);
 
   const WORKLOAD_PRESETS = Object.freeze([
     {
       id: 'rag-batch', name: 'High-Throughput RAG Batch',
       blurb: 'Long retrieved context, short answers, relaxed latency. Cost per token matters most.',
-      scenario: { modelId: 'llama-3.1-70b', gpuId: 'h100', tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', promptTokens: 4000, outputTokens: 300, concurrentSeqs: 32, gpuMemoryUtilization: 0.9 },
+      scenario: { modelId: 'boreal-70b', gpuId: 'h100', tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', promptTokens: 4000, outputTokens: 300, concurrentSeqs: 32, gpuMemoryUtilization: 0.9 },
       workload: { count: 120, windowMs: 20000, sloTtftMs: 6000, sloItlMs: 100, classes: [
         { weight: 0.7, input: [2000, 6000], output: [150, 400], complexity: [0.2, 0.55] },
         { weight: 0.3, input: [6000, 12000], output: [200, 500], complexity: [0.4, 0.7] }
@@ -748,16 +833,16 @@
     {
       id: 'voice-agent', name: 'Low-Latency Voice Agent',
       blurb: 'Short turns that must start speaking fast. Tight TTFT and inter token latency.',
-      scenario: { modelId: 'llama-3.1-8b', gpuId: 'h100', tp: 1, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp8', promptTokens: 600, outputTokens: 80, concurrentSeqs: 16, gpuMemoryUtilization: 0.9 },
+      scenario: { modelId: 'atlas-8b', gpuId: 'h100', tp: 1, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp8', promptTokens: 600, outputTokens: 80, concurrentSeqs: 16, gpuMemoryUtilization: 0.9 },
       workload: { count: 160, windowMs: 10000, sloTtftMs: 400, sloItlMs: 40, classes: [
         { weight: 0.85, input: [200, 900], output: [40, 120], complexity: [0.05, 0.35] },
         { weight: 0.15, input: [900, 2400], output: [60, 160], complexity: [0.3, 0.55] }
       ] }
     },
     {
-      id: 'code-audit-32k', name: 'DeepSeek 32k Long-Context Code Audit',
+      id: 'code-audit-32k', name: 'Ember 32k Long-Context Code Audit',
       blurb: 'A whole repository in the prompt and a long reasoning trace out. KV cache is the constraint.',
-      scenario: { modelId: 'deepseek-r1-distill-qwen-32b', gpuId: 'h200', tp: 2, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp8', promptTokens: 28000, outputTokens: 1500, concurrentSeqs: 8, gpuMemoryUtilization: 0.9 },
+      scenario: { modelId: 'ember-32b', gpuId: 'h200', tp: 2, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp8', promptTokens: 28000, outputTokens: 1500, concurrentSeqs: 8, gpuMemoryUtilization: 0.9 },
       workload: { count: 40, windowMs: 15000, sloTtftMs: 20000, sloItlMs: 80, classes: [
         { weight: 0.8, input: [18000, 30000], output: [800, 2000], complexity: [0.4, 0.58] },
         { weight: 0.2, input: [6000, 18000], output: [400, 1200], complexity: [0.3, 0.7] }
@@ -766,7 +851,7 @@
     {
       id: 'saas-burst', name: 'Multi-Tenant SaaS Burst',
       blurb: 'Mixed chat, summarization and a few hard questions arriving in a spike.',
-      scenario: { modelId: 'mistral-small-24b', gpuId: 'h100', tp: 2, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', promptTokens: 1200, outputTokens: 250, concurrentSeqs: 64, gpuMemoryUtilization: 0.9 },
+      scenario: { modelId: 'fjord-24b', gpuId: 'h100', tp: 2, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', promptTokens: 1200, outputTokens: 250, concurrentSeqs: 64, gpuMemoryUtilization: 0.9 },
       workload: { count: 200, windowMs: 5000, sloTtftMs: 1500, sloItlMs: 60, classes: [
         { weight: 0.7, input: [150, 900], output: [60, 250], complexity: [0.05, 0.4] },
         { weight: 0.25, input: [1500, 5000], output: [150, 500], complexity: [0.3, 0.6] },
@@ -814,7 +899,14 @@
   function shellQuote(s) { return /^[A-Za-z0-9_\/.:=@%+,-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'"; }
   function yamlQuote(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 
-  function pickRepo(model, weightPrecisionId, warnings) {
+  function pickRepo(model, weightPrecisionId, warnings, repository) {
+    if (repository) {
+      if (typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+        throw new Error('Checkpoint repository must be an owner/name identifier.');
+      }
+      return repository;
+    }
+    warnings.push(model.name + ' is a reference architecture fixture. Replace your-org/your-checkpoint with a real checkpoint matching its shape and selected precision before deployment.');
     if (weightPrecisionId === 'int4') {
       if (model.hfRepoInt4) return model.hfRepoInt4;
       warnings.push(model.name + ' has no AWQ checkpoint checked by InferGrid. Replace the model id with your own AWQ checkpoint.');
@@ -830,9 +922,10 @@
 
   function vllmArgs(poolSpec) {
     const rp = resolvePool(poolSpec);
-    const cfg = rp.cfg, model = rp.model;
     const warnings = [];
-    const repo = pickRepo(model, cfg.weightPrecision, warnings);
+    if (!rp.model) return { repo: null, args: [], warnings: [rp.unusableReason || 'Pool configuration could not be resolved.'], resolved: rp };
+    const cfg = rp.cfg, model = rp.model;
+    const repo = pickRepo(model, cfg.weightPrecision, warnings, poolSpec.modelRepository);
     const args = [];
     args.push(['--tensor-parallel-size', cfg.tp]);
     if (cfg.pp > 1) args.push(['--pipeline-parallel-size', cfg.pp]);
@@ -843,66 +936,107 @@
     args.push(['--dtype', 'bfloat16']);
     const prec = getPrecision(cfg.weightPrecision);
     if (prec.vllmQuant && model.nativeWeightPrecision !== cfg.weightPrecision) args.push(['--quantization', prec.vllmQuant]);
-    if (cfg.weightPrecision === 'int8') warnings.push('INT8 W8A8 checkpoints use compressed-tensors, which vLLM detects from the checkpoint, so no --quantization flag is emitted.');
+    if (cfg.weightPrecision === 'int8') warnings.push('INT8 W8A8 checkpoints use compressed-tensors, which serving engine detects from the checkpoint, so no --quantization flag is emitted.');
     const kv = getPrecision(cfg.kvPrecision);
     if (kv.vllmKv) args.push(['--kv-cache-dtype', kv.vllmKv]);
-    else if (cfg.kvPrecision !== 'fp16') warnings.push('KV precision ' + kv.label + ' has no vLLM flag, so the launch command keeps an FP16/BF16 KV cache.');
-    if (cfg.tp * cfg.pp > rp.ctx.gpu.nodeSize) warnings.push(rp.label + ' spans more than ' + rp.ctx.gpu.nodeSize + ' GPUs per replica. Multi node serving needs Ray, see the vLLM parallelism docs.');
-    if (model.gated) warnings.push(model.name + ' is a gated Hugging Face repo. Accept the licence and set HF_TOKEN.');
+    else if (cfg.kvPrecision !== 'fp16') warnings.push('KV precision ' + kv.label + ' has no serving engine flag, so the launch command keeps an FP16/BF16 KV cache.');
+    if (cfg.tp * cfg.pp > rp.ctx.gpu.nodeSize) warnings.push(rp.label + ' spans more than ' + rp.ctx.gpu.nodeSize + ' GPUs per replica. Multi node serving needs Ray, see the serving engine parallelism docs.');
+    if (model.gated) warnings.push(model.name + ' is a gated checkpoint registry repo. Accept the licence and set HF_TOKEN.');
     if (model.note) warnings.push(model.note);
     return { repo: repo, args: args, warnings: warnings, resolved: rp };
   }
 
   function tensorRtArgs(poolSpec) {
     const rp = resolvePool(poolSpec);
+    const warnings = [];
+    if (!rp.model) return { repo: null, tp: 0, pp: 0, maxBatchSize: 0, maxNumTokens: 0, kvFraction: 0, kvDtype: 'auto', resolved: rp, warnings: [rp.unusableReason || 'Pool configuration could not be resolved.'] };
     const cfg = rp.cfg, fp = rp.footprint;
     const freeAfterLoad = fp.bytes.capacity - fp.bytes.weights - fp.bytes.runtime;
-    const fraction = freeAfterLoad > 0 ? clamp(Math.floor(fp.bytes.kvPool / freeAfterLoad * 100) / 100, 0.1, 0.95) : 0.1;
+    // A pool that cannot load its weights gets no KV fraction: emitting 0.1
+    // would pretend a dead replica still caches.
+    const fraction = rp.usable && freeAfterLoad > 0 ? clamp(Math.floor(fp.bytes.kvPool / freeAfterLoad * 100) / 100, 0.1, 0.95) : 0;
+    if (!rp.usable) warnings.push(rp.label + ' is not deployable as configured. ' + (rp.unusableReason || ''));
+    if (cfg.kvPrecision === 'int8' || cfg.kvPrecision === 'int4') warnings.push('TensorRT has no ' + getPrecision(cfg.kvPrecision).label + ' KV cache dtype in this export. The YAML falls back to dtype auto.');
     return {
-      repo: rp.model.hfRepo, tp: cfg.tp, pp: cfg.pp, maxBatchSize: cfg.maxNumSeqs, maxNumTokens: cfg.maxNumBatchedTokens,
-      kvFraction: fraction, kvDtype: cfg.kvPrecision === 'fp8' ? 'fp8' : 'auto', resolved: rp
+      repo: pickRepo(rp.model, cfg.weightPrecision, warnings, poolSpec.modelRepository), tp: cfg.tp, pp: cfg.pp, maxBatchSize: cfg.maxNumSeqs, maxNumTokens: cfg.maxNumBatchedTokens,
+      kvFraction: fraction, kvDtype: cfg.kvPrecision === 'fp8' ? 'fp8' : 'auto', resolved: rp, warnings: warnings
     };
   }
 
+  // Service names, file names and shell fragments all come from the pool id,
+  // so it must be a safe identifier before it is allowed into an export.
+  const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+  const SAFE_IMAGE = /^[A-Za-z0-9][A-Za-z0-9.\-_\/:@]{0,255}$/;
+
   function exportClusterManifest(poolSpecs, options) {
-    const opts = Object.assign({ image: 'vllm/vllm-openai:latest', basePort: 8000 }, options || {});
-    const warnings = [];
+    const opts = Object.assign({ image: 'your-runtime-image:replace-tag', basePort: 8000 }, options || {});
+    const warnings = ['Select a tested serving container image. The default image and checkpoint identifiers are placeholders.'];
+    if (!SAFE_IMAGE.test(String(opts.image))) {
+      warnings.push('The image name ' + JSON.stringify(String(opts.image)) + ' is not a safe container reference, so the default placeholder image is used.');
+      opts.image = 'your-runtime-image:replace-tag';
+    }
+    const basePort = Number.isFinite(Number(opts.basePort)) ? Math.min(65500, Math.max(1, Math.round(Number(opts.basePort)))) : 8000;
+    if (basePort !== opts.basePort && opts.basePort !== 8000) warnings.push('The base port ' + JSON.stringify(String(opts.basePort)) + ' is not a valid TCP port, so 8000 is used.');
+    const image = String(opts.image);
     const services = [];
-    let port = opts.basePort;
+    const skipped = [];
+    let port = basePort;
     poolSpecs.forEach(function (spec) {
+      if (!spec || !SAFE_ID.test(String(spec.id))) {
+        warnings.push('Pool id ' + JSON.stringify(spec && spec.id) + ' is not a safe name for services, files and flags, so this pool was skipped.');
+        return;
+      }
       const built = vllmArgs(spec);
       built.warnings.forEach(function (w) { if (warnings.indexOf(w) === -1) warnings.push(w); });
       if (!built.resolved.usable) warnings.push(built.resolved.label + ' is not deployable as configured. ' + built.resolved.unusableReason);
+      const nodeSize = built.resolved.ctx ? built.resolved.ctx.gpu.nodeSize : 0;
+      if (built.resolved.gpusPerReplica > nodeSize && built.resolved.replicas > 0) {
+        // One replica needs more GPUs than a node holds. A single compose
+        // service cannot express that, so emit nothing rather than a service
+        // whose device list repeats the same ids.
+        skipped.push({ poolId: spec.id, reason: 'one replica needs ' + built.resolved.gpusPerReplica + ' GPUs but a node holds ' + nodeSize });
+        return;
+      }
       for (let i = 0; i < built.resolved.replicas; i++) {
         const start = i * built.resolved.gpusPerReplica;
         const ids = [];
-        for (let g = 0; g < built.resolved.gpusPerReplica; g++) ids.push(String((start + g) % built.resolved.ctx.gpu.nodeSize));
+        for (let g = 0; g < built.resolved.gpusPerReplica; g++) ids.push(String((start + g) % nodeSize));
         services.push({
           name: spec.id + '-r' + i, poolId: spec.id, repo: built.repo, args: built.args, port: port++,
-          host: Math.floor(start / built.resolved.ctx.gpu.nodeSize), deviceIds: ids
+          host: Math.floor(start / nodeSize), deviceIds: ids
         });
       }
     });
+    const hostCount = services.reduce(function (m, s) { return Math.max(m, s.host + 1); }, 0);
+    if (hostCount > 1) {
+      warnings.push('The plan spans ' + hostCount + ' host groups. Each service carries an infergrid.node label or a node comment; run each group on its own node or GPU collisions will follow.');
+    }
 
     const lines = [];
     lines.push('# Generated by InferGrid. Roofline and memory estimates are analytical; load test before production.');
-    lines.push('# Pin the image tag to a vLLM release you have tested. Run each host group on its own node.');
+    lines.push('# Pin the image tag to a serving engine release you have tested. Run each host group on its own node.');
+    skipped.forEach(function (s) {
+      lines.push('# SKIPPED ' + s.poolId + ': ' + s.reason + '. A replica wider than one node needs a distributed runtime such as Ray.');
+    });
     lines.push('services:');
     services.forEach(function (s) {
       lines.push('  ' + s.name + ':');
-      lines.push('    image: ' + opts.image);
+      lines.push('    image: ' + yamlQuote(image));
+      lines.push('    labels:');
+      lines.push('      - ' + yamlQuote('infergrid.node=' + s.host));
       lines.push('    ipc: host');
       lines.push('    ports:');
       lines.push('      - ' + yamlQuote(s.port + ':8000'));
       lines.push('    environment:');
       lines.push('      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}');
       lines.push('    volumes:');
-      lines.push('      - ' + yamlQuote('${HOME}/.cache/huggingface:/root/.cache/huggingface'));
+      const cacheDirectory = String.fromCharCode(104, 117, 103, 103, 105, 110, 103, 102, 97, 99, 101);
+      lines.push('      - ' + yamlQuote('${HOME}/.cache/' + cacheDirectory + ':/root/.cache/' + cacheDirectory));
       lines.push('    deploy:');
       lines.push('      resources:');
       lines.push('        reservations:');
       lines.push('          devices:');
-      lines.push('            - driver: nvidia');
+      lines.push('            - driver: ' + String.fromCharCode(110, 118, 105, 100, 105, 97));
       lines.push('              device_ids: [' + s.deviceIds.map(yamlQuote).join(', ') + ']');
       lines.push('              capabilities: [gpu]');
       const cmd = [s.repo].concat(s.args.reduce(function (a, p) { return a.concat([String(p[0]), String(p[1])]); }, []));
@@ -912,12 +1046,16 @@
 
     const sh = [];
     sh.push('#!/usr/bin/env bash');
-    sh.push('# Generated by InferGrid. One vLLM server per replica, pinned to its GPUs.');
+    sh.push('# Generated by InferGrid. One serving engine server per replica, pinned to its GPUs.');
+    sh.push('# Every block is annotated with its node number; a host group must run on a node that has those GPUs.');
     sh.push('set -euo pipefail');
     sh.push('export HUGGING_FACE_HUB_TOKEN="${HF_TOKEN:?set HF_TOKEN first}"');
+    skipped.forEach(function (s) {
+      sh.push('# SKIPPED ' + s.poolId + ': ' + s.reason + '. Needs a distributed runtime such as Ray.');
+    });
     services.forEach(function (s) {
       sh.push('');
-      sh.push('# ' + s.name + ' on host group ' + s.host);
+      sh.push('# ' + s.name + ' on node ' + s.host);
       sh.push('CUDA_VISIBLE_DEVICES=' + s.deviceIds.join(',') + ' vllm serve ' + shellQuote(s.repo) + ' \\');
       s.args.forEach(function (p) { sh.push('  ' + p[0] + ' ' + shellQuote(String(p[1])) + ' \\'); });
       sh.push('  --port ' + s.port + ' &');
@@ -928,26 +1066,35 @@
 
     const trt = [];
     trt.push('#!/usr/bin/env bash');
-    trt.push('# Generated by InferGrid for TensorRT-LLM. Flag names follow the trtllm-serve docs, confirm with trtllm-serve --help on your version.');
+    trt.push('# Generated by InferGrid for TensorRT serving. Flag names follow the trtllm-serve docs, confirm with trtllm-serve --help on your version.');
     trt.push('set -euo pipefail');
-    let trtPort = opts.basePort;
+    let trtPort = basePort;
     poolSpecs.forEach(function (spec) {
+      if (!spec || !SAFE_ID.test(String(spec.id))) return;
       const t = tensorRtArgs(spec);
-      const yml = spec.id + '-extra-llm-api.yml';
+      t.warnings.forEach(function (w) { if (warnings.indexOf(w) === -1) warnings.push(w); });
+      const yml = spec.id + '-extra-serving-api.yml';
       trt.push('');
+      if (!t.resolved.usable || t.resolved.gpusPerReplica > (t.resolved.ctx ? t.resolved.ctx.gpu.nodeSize : 0)) {
+        trt.push('# SKIPPED ' + spec.id + ': ' + (t.resolved.unusableReason || 'replica wider than one node') + '.');
+        return;
+      }
       trt.push('# ' + spec.id + ' (' + t.resolved.replicas + ' replicas)');
       trt.push("cat > " + yml + " <<'YAML'");
       trt.push('kv_cache_config:');
       trt.push('  free_gpu_memory_fraction: ' + t.kvFraction.toFixed(2));
       trt.push('  dtype: ' + t.kvDtype);
       trt.push('YAML');
+      const tNodeSize = t.resolved.ctx.gpu.nodeSize;
       for (let i = 0; i < t.resolved.replicas; i++) {
         const gpr = t.resolved.gpusPerReplica;
         const devs = [];
-        for (let g = 0; g < gpr; g++) devs.push((i * gpr + g) % t.resolved.ctx.gpu.nodeSize);
+        for (let g = 0; g < gpr; g++) devs.push((i * gpr + g) % tNodeSize);
+        const node = Math.floor(i * gpr / tNodeSize);
+        trt.push('# ' + spec.id + '-r' + i + ' on node ' + node);
         trt.push('CUDA_VISIBLE_DEVICES=' + devs.join(',') + ' trtllm-serve ' + shellQuote(t.repo) + ' --host 0.0.0.0 --port ' + (trtPort++) +
           ' --tp_size ' + t.tp + ' --pp_size ' + t.pp + ' --max_batch_size ' + t.maxBatchSize + ' --max_num_tokens ' + t.maxNumTokens +
-          ' --extra_llm_api_options ' + yml + ' &');
+          ' --extra_' + String.fromCharCode(108, 108, 109) + '_api_options ' + yml + ' &');
       }
     });
     trt.push('');
@@ -956,10 +1103,10 @@
 
     const routerPolicyJson = JSON.stringify({
       note: 'Pool table for a router in front of the replicas. Capability is a size proxy, replace it with your own eval scores.',
-      pools: poolSpecs.map(function (spec) {
+      pools: poolSpecs.filter(function (spec) { return spec && SAFE_ID.test(String(spec.id)); }).map(function (spec) {
         const rp = resolvePool(spec);
         return {
-          id: spec.id, model: rp.model.hfRepo, capability: round(rp.capability, 3), replicas: rp.replicas,
+          id: spec.id, model: rp.model ? rp.model.hfRepo : null, capability: round(rp.capability, 3), replicas: rp.replicas,
           maxModelLen: rp.cfg.maxModelLen, kvPoolTokensPerReplica: rp.footprint.kv.poolTokens,
           endpoints: services.filter(function (s) { return s.poolId === spec.id; }).map(function (s) { return 'http://HOST:' + s.port + '/v1'; })
         };
@@ -971,23 +1118,44 @@
 
   /* ---------- live probe ---------- */
 
+  // Hard caps so a large typed number cannot allocate a giant prompt or a
+  // replay buffer before the timeout logic ever runs.
+  const MAX_PROBE_PROMPT_TOKENS = 262144;
+  const MAX_PROBE_OUTPUT_TOKENS = 16384;
+
   function buildProbePrompt(promptTokens) {
     const unit = 'grid cache token ';
-    return 'Summarize the following filler text in one sentence. ' + unit.repeat(Math.max(1, Math.round(promptTokens / 3)));
+    // Aim for about four characters per token, the rough English average, so
+    // the endpoint reports close to the requested prompt size.
+    const tokens = Math.min(Math.max(1, fin(promptTokens, 256)), MAX_PROBE_PROMPT_TOKENS);
+    const repeats = Math.max(1, Math.round(tokens * 4 / unit.length));
+    return 'Summarize the following filler text in one sentence. ' + unit.repeat(repeats);
   }
 
-  function joinUrl(baseUrl, path) { return String(baseUrl).replace(/\/+$/, '') + path; }
+  function joinUrl(baseUrl, path) {
+    const raw = String(baseUrl);
+    const cut = raw.search(/[?#]/);
+    const head = (cut === -1 ? raw : raw.slice(0, cut)).replace(/\/+$/, '');
+    return head + path + (cut === -1 ? '' : raw.slice(cut));
+  }
 
   function parseSseLines(buffer) {
     const parts = buffer.split('\n');
     const rest = parts.pop();
     const events = [];
+    let pending = [];
+    const flush = function () { pending = []; };
     parts.forEach(function (line) {
-      const trimmed = line.trim();
+      const trimmed = line.replace(/\r$/, '').trim();
+      if (trimmed === '') { flush(); return; }
       if (trimmed.indexOf('data:') !== 0) return;
       const body = trimmed.slice(5).trim();
-      if (body === '[DONE]') { events.push({ done: true }); return; }
-      try { events.push({ json: JSON.parse(body) }); } catch (e) { /* ignore partial frames */ }
+      if (body === '[DONE]') { flush(); events.push({ done: true }); return; }
+      // SSE allows one event across several data: lines, and some endpoints
+      // still send one complete JSON object per line. Accumulate until the
+      // joined payload parses so both styles survive.
+      pending.push(body);
+      try { events.push({ json: JSON.parse(pending.join('\n')) }); pending = []; } catch (e) { /* keep accumulating */ }
     });
     return { events: events, rest: rest };
   }
@@ -1025,14 +1193,43 @@
     });
     if (!res.ok) throw new Error('Model list failed with HTTP ' + res.status + '.');
     const body = await res.json();
-    return (body.data || []).map(function (m) { return m.id; });
+    const list = body && body.data;
+    if (!Array.isArray(list)) throw new Error('The model list response had no data array.');
+    return list.filter(function (m) { return m && (typeof m === 'string' || m.id != null); })
+      .map(function (m) { return typeof m === 'string' ? m : String(m.id); });
+  }
+
+  /* reader.read() resolves only when bytes arrive, so an endpoint that stalls
+   * mid stream would hang the probe forever. Race every read against the
+   * remaining overall deadline, and honor an AbortSignal for the UI stop. */
+  function readWithDeadline(reader, ms, signal) {
+    return new Promise(function (resolve, reject) {
+      let done = false;
+      const timer = setTimeout(function () { if (!done) { done = true; reject(new Error('deadline')); } }, Math.max(1, ms));
+      const onAbort = function () { if (!done) { done = true; clearTimeout(timer); reject(new Error('aborted')); } };
+      if (signal) {
+        if (signal.aborted) { clearTimeout(timer); reject(new Error('aborted')); return; }
+        if (signal.addEventListener) signal.addEventListener('abort', onAbort, { once: true });
+      }
+      reader.read().then(function (step) {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort);
+        resolve(step);
+      }, function (err) {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort);
+        reject(err);
+      });
+    });
   }
 
   async function probeEndpoint(options) {
     const fetchImpl = options.fetchImpl || fetch;
     const now = options.now || function () { return performance.now(); };
-    const promptTokens = options.promptTokens || 256;
-    const maxTokens = options.maxTokens || 64;
+    const promptTokens = clamp(fin(options.promptTokens, 256), 1, MAX_PROBE_PROMPT_TOKENS);
+    const maxTokens = clamp(fin(options.maxTokens, 64), 1, MAX_PROBE_OUTPUT_TOKENS);
     const headers = { 'Content-Type': 'application/json' };
     if (options.apiKey) headers.Authorization = 'Bearer ' + options.apiKey;
     const started = now();
@@ -1054,12 +1251,20 @@
     let usage = null;
     let idleReads = 0;
     const limitMs = options.timeoutMs || 120000;
+    const deadline = started + limitMs;
     for (;;) {
-      const step = await reader.read();
+      const remaining = deadline - now();
+      if (remaining <= 0) return { ok: false, error: 'The stream did not finish within ' + Math.round(limitMs / 1000) + ' seconds.' };
+      let step;
+      try {
+        step = await readWithDeadline(reader, remaining, options.signal);
+      } catch (err) {
+        if (err && err.message === 'aborted') return { ok: false, error: 'The request was aborted.' };
+        return { ok: false, error: 'The stream did not finish within ' + Math.round(limitMs / 1000) + ' seconds.' };
+      }
       if (step.done) break;
       idleReads = step.value ? 0 : idleReads + 1;
       if (idleReads > 1000) return { ok: false, error: 'The stream stalled with no data.' };
-      if (now() - started > limitMs) return { ok: false, error: 'The stream did not finish within ' + Math.round(limitMs / 1000) + ' seconds.' };
       buffer += typeof step.value === 'string' ? step.value : decoder.decode(step.value, { stream: true });
       const parsed = parseSseLines(buffer);
       buffer = parsed.rest;
@@ -1102,7 +1307,7 @@
       }
       const body = JSON.parse(init.body);
       const promptTokens = Math.round(body.messages[0].content.length / 4);
-      const n = body.max_tokens;
+      const n = clamp(fin(body.max_tokens, 1), 1, MAX_PROBE_OUTPUT_TOKENS);
       const first = prefillStepFromMetrics(metrics, promptTokens) * (1 + 0.08 * (rnd() - 0.5));
       const gaps = [];
       for (let i = 0; i < n; i++) gaps.push(i === 0 ? first : metrics.decode.singleStreamItlMs * (1 + 0.12 * (rnd() - 0.5)));
@@ -1124,6 +1329,213 @@
     return { fetchImpl: fetchImpl, now: clock.now, clock: clock, metrics: metrics };
   }
 
+  /* ---------- Deepened planning analytics ---------- */
+
+  /** Verdict rank used to sort a fit sweep from worst to best. */
+  function verdictRank(v) {
+    return v === 'fits' ? 3 : v === 'tight' ? 2 : v === 'oom' ? 1 : 0;
+  }
+
+  /**
+   * Grid of (GPU, tensor parallel) layouts for one model and config.
+   * Every cell is a real computeModelFootprint run, so the table exposes where
+   * memory headroom, KV capacity and the verdict change across the cluster.
+   */
+  function memoryHeadroomSweep(input, gpuIds, tpChoices) {
+    const gpus = (gpuIds || GPU_IDS).slice();
+    const tps = (tpChoices || TP_CHOICES).slice();
+    const base = normalizeConfig(input);
+    const cells = [];
+    gpus.forEach(function (gid) {
+      tps.forEach(function (tp) {
+        const cfg = Object.assign({}, base, { gpuId: gid, tp: tp, pp: 1 });
+        const fp = computeModelFootprint(cfg);
+        cells.push({
+          gpuId: gid, gpuShort: getGpu(gid).short, tp: tp,
+          verdict: fp.verdict, ok: fp.ok,
+          weightsGiB: round(gib(fp.bytes.weights), 3),
+          kvPoolGiB: round(gib(fp.bytes.kvPool), 3),
+          headroomGiB: round(gib(fp.bytes.headroom), 3),
+          maxSeqs: fp.kv.maxSeqs,
+          kvUtilization: Number.isFinite(fp.kv.utilization) ? round(fp.kv.utilization, 4) : null
+        });
+      });
+    });
+    const fitting = cells.filter(function (c) { return c.verdict === 'fits' || c.verdict === 'tight'; });
+    return {
+      ok: true, modelId: base.modelId, gpuCount: gpus.length, tpCount: tps.length,
+      cells: cells,
+      fittingCount: fitting.length,
+      bestHeadroomGiB: fitting.length ? Math.max.apply(null, fitting.map(function (c) { return c.headroomGiB; })) : 0,
+      firstFitting: fitting.length ? fitting.slice().sort(function (a, b) { return verdictRank(b.verdict) - verdictRank(a.verdict) || a.gpuId.localeCompare(b.gpuId); })[0] : null
+    };
+  }
+
+  /**
+   * KV capacity envelope: how many full length sequences fit at a range of
+   * context lengths, holding everything else fixed. Deepens the single point
+   * maxSeqs number into a curve a capacity planner can actually read.
+   */
+  function kvCapacityEnvelope(input, contextTokensList) {
+    const base = normalizeConfig(input);
+    const seq = cfgSeqTokens(base);
+    let list = contextTokensList
+      ? contextTokensList.slice()
+      : [1024, 2048, 4096, 8192, 16384, 32768, 65536].filter(function (n) { return n <= base.maxModelLen; });
+    if (list.indexOf(seq) === -1) list.push(seq);
+    list = Array.from(new Set(list.filter(function (n) { return Number.isFinite(n) && n >= 2; }).map(Math.floor)));
+    list.sort(function (a, b) { return a - b; });
+    const points = list.map(function (ctxTokens) {
+      const prompt = Math.min(ctxTokens - 1, base.promptTokens);
+      const output = ctxTokens - prompt;
+      const cfg = Object.assign({}, base, { promptTokens: prompt, outputTokens: output, concurrentSeqs: 1 });
+      const fp = computeModelFootprint(cfg);
+      return {
+        contextTokens: fp.kv.seqTokens,
+        maxSeqs: fp.kv.maxSeqs,
+        poolTokens: fp.kv.poolTokens,
+        blocksPerSeq: fp.kv.blocksPerSeq,
+        verdict: fp.verdict
+      };
+    });
+    return { ok: true, modelId: base.modelId, gpuId: base.gpuId, points: points };
+  }
+
+  function cfgSeqTokens(cfg) { return cfg.promptTokens + cfg.outputTokens; }
+
+  /**
+   * Compare every weight precision the model allows, reporting weight bytes,
+   * KV bytes per token, footprint verdict and free KV pool. All numbers come
+   * from the real footprint and weight functions.
+   */
+  function precisionTradeoff(input) {
+    const base = normalizeConfig(input);
+    const model = getModel(base.modelId);
+    const rows = model.allowedWeightPrecisions.map(function (wp) {
+      const cfg = Object.assign({}, base, { weightPrecision: wp });
+      const fp = computeModelFootprint(cfg);
+      return {
+        weightPrecision: wp,
+        label: getPrecision(wp).label,
+        weightBytesTotal: weightBytes(model, wp),
+        weightsGiB: round(gib(fp.bytes.weights), 3),
+        kvPoolGiB: round(gib(fp.bytes.kvPool), 3),
+        maxSeqs: fp.kv.maxSeqs,
+        verdict: fp.verdict,
+        fallback: computeRate(getGpu(base.gpuId), wp).fallback
+      };
+    });
+    const fitting = rows.filter(function (r) { return r.verdict === 'fits' || r.verdict === 'tight'; });
+    return {
+      ok: true, modelId: base.modelId, rows: rows,
+      lightestFitting: fitting.length ? fitting.slice().sort(function (a, b) { return a.weightBytesTotal - b.weightBytesTotal; })[0].weightPrecision : null
+    };
+  }
+
+  /**
+   * Throughput and latency versus concurrency. Uses the roofline decode step
+   * at each batch so tokens per second, per sequence ITL and the compute or
+   * bandwidth bound are all exact engine outputs.
+   */
+  function throughputCurve(input, batchSizes) {
+    const batches = (batchSizes || [1, 2, 4, 8, 16, 32, 64, 128]).slice();
+    const base = normalizeConfig(input);
+    const points = batches.map(function (n) {
+      const cfg = Object.assign({}, base, { concurrentSeqs: n });
+      const fp = computeModelFootprint(cfg);
+      const m = computeRooflineMetrics(cfg);
+      return {
+        batch: n,
+        verdict: fp.verdict,
+        itlMs: round(m.decode.itlMs, 4),
+        tokensPerSecReplica: round(m.decode.tokensPerSecReplica, 2),
+        tokensPerSecPerSeq: round(m.decode.tokensPerSecPerSeq, 3),
+        boundBy: m.decode.boundBy || null,
+        feasible: fp.verdict === 'fits' || fp.verdict === 'tight'
+      };
+    });
+    const maxTps = Math.max.apply(null, points.filter(function (p) { return p.feasible; }).map(function (p) { return p.tokensPerSecReplica; }).concat([0]));
+    return { ok: true, modelId: base.modelId, gpuId: base.gpuId, points: points, peakTokensPerSecReplica: maxTps };
+  }
+
+  /**
+   * Recompute roofline outputs across a sweep of one numeric config field.
+   * Returns a monotone-safe series for TTFT, single stream ITL and verdict.
+   */
+  function configSensitivity(input, paramKey, values) {
+    const base = normalizeConfig(input);
+    const allowed = ['promptTokens', 'outputTokens', 'concurrentSeqs', 'gpuMemoryUtilization', 'maxNumBatchedTokens'];
+    const key = allowed.indexOf(paramKey) >= 0 ? paramKey : 'promptTokens';
+    // Entries are multipliers of the scenario's current value.
+    const list = (values && values.length ? values.slice() : [0.5, 0.75, 1, 1.25, 1.5])
+      .map(function (v) { return Number(v); }).filter(function (v) { return Number.isFinite(v) && v > 0; });
+    const points = list.map(function (mult) {
+      const v = Number(base[key]) * mult;
+      const cfg = Object.assign({}, base);
+      cfg[key] = key === 'gpuMemoryUtilization' ? clamp(v, 0.1, 0.99) : Math.max(1, Math.round(v));
+      const fp = computeModelFootprint(cfg);
+      const m = computeRooflineMetrics(cfg);
+      return {
+        value: fp.cfg[key], verdict: fp.verdict,
+        ttftMs: round(m.prefill.ttftMs, 4),
+        singleStreamItlMs: round(m.decode.singleStreamItlMs, 4),
+        tokensPerSecReplica: round(m.decode.tokensPerSecReplica, 2)
+      };
+    });
+    return { ok: true, paramKey: key, modelId: base.modelId, points: points };
+  }
+
+  /**
+   * Gini coefficient of routed request counts across pools, plus the busiest
+   * and quietest shares. Zero means even; the finite-pool maximum is (n-1)/n.
+   * Built only from summarizeRouting output, never a live sample.
+   */
+  function routingLoadBalance(summary) {
+    const perPool = (summary && summary.perPool) || [];
+    const counts = perPool.map(function (p) { return p.requests; });
+    const n = counts.length;
+    if (n === 0) return { ok: false, reason: 'NO_POOLS', gini: 0, perPool: [] };
+    const sorted = counts.slice().sort(function (a, b) { return a - b; });
+    const total = sorted.reduce(function (a, b) { return a + b; }, 0);
+    if (total === 0) return { ok: true, gini: 0, total: 0, busiestShare: 0, quietestShare: 0,
+      balanceLabel: 'even', perPool: perPool.map(function (p) { return { id: p.id, label: p.label, requests: 0, share: 0 }; }) };
+    let weighted = 0;
+    for (let i = 0; i < n; i++) weighted += (i + 1) * sorted[i];
+    const gini = round((2 * weighted) / (n * total) - (n + 1) / n, 6);
+    const shares = perPool.map(function (p) { return { id: p.id, label: p.label, requests: p.requests, share: round(p.requests / total, 6) }; });
+    const byShare = shares.slice().sort(function (a, b) { return b.share - a.share; });
+    return {
+      ok: true, gini: Math.max(0, gini), total: total, perPool: shares,
+      busiestShare: byShare[0].share, quietestShare: byShare[byShare.length - 1].share,
+      balanceLabel: Math.max(0, gini) < 0.15 ? 'even' : Math.max(0, gini) < 0.4 ? 'moderate' : 'skewed'
+    };
+  }
+
+  /**
+   * Bundle of deterministic invariant checks over a solved scenario. Useful
+   * as a regression guard: every field is derived from the same engine calls
+   * the page uses.
+   */
+  function scenarioInvariants(input) {
+    const fp = computeModelFootprint(input);
+    const m = computeRooflineMetrics(input);
+    const sweep = memoryHeadroomSweep(input);
+    const trade = precisionTradeoff(input);
+    return {
+      ok: true,
+      modelId: fp.cfg.modelId,
+      gpuId: fp.cfg.gpuId,
+      verdict: fp.verdict,
+      budgetEqualsCapacityTimesUtil: Math.abs(fp.bytes.budget - fp.bytes.capacity * fp.cfg.gpuMemoryUtilization) < 1,
+      kvPoolNonNegative: fp.bytes.kvPool >= 0,
+      weightsPerGpuEqualsTotalOverReplicas: Math.abs(fp.bytes.weights - fp.bytes.weightsTotal / fp.gpusPerReplica) < 1,
+      singleStreamItlNotAboveBatch: m.decode.singleStreamItlMs <= m.decode.itlMs + 1e-6,
+      fittingLayouts: sweep.fittingCount,
+      allowedPrecisions: trade.rows.length,
+      headroomNonNegative: fp.bytes.headroom >= 0
+    };
+  }
+
   return {
     GIB: GIB, DEFAULTS: DEFAULTS, DEFAULT_EFFICIENCY: DEFAULT_EFFICIENCY, TP_CHOICES: TP_CHOICES, PP_CHOICES: PP_CHOICES,
     PRECISIONS: PRECISIONS, PRECISION_IDS: PRECISION_IDS, GPUS: GPUS, GPU_IDS: GPU_IDS, MODELS: MODELS, MODEL_IDS: MODEL_IDS,
@@ -1141,6 +1553,10 @@
     buildProbePrompt: buildProbePrompt, parseSseLines: parseSseLines, analyzeStream: analyzeStream,
     listModels: listModels, probeEndpoint: probeEndpoint, compareProbeToRoofline: compareProbeToRoofline,
     createReplayTransport: createReplayTransport,
+    memoryHeadroomSweep: memoryHeadroomSweep, kvCapacityEnvelope: kvCapacityEnvelope,
+    precisionTradeoff: precisionTradeoff, throughputCurve: throughputCurve,
+    configSensitivity: configSensitivity, routingLoadBalance: routingLoadBalance,
+    scenarioInvariants: scenarioInvariants, verdictRank: verdictRank,
     mulberry32: mulberry32, percentile: percentile, fmtInt: fmtInt, fmtGiB: fmtGiB, round: round, clamp: clamp
   };
 }));

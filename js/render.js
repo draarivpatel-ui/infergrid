@@ -217,7 +217,7 @@
 
   const RF = { W: 620, H: 380, L: 58, R: 18, T: 18, B: 52, xMin: -0.3, xMax: 4.3, yMin: 0, yMax: 3.6 };
 
-  function rfX(ai) { return RF.L + (Math.log10(ai) - RF.xMin) / (RF.xMax - RF.xMin) * (RF.W - RF.L - RF.R); }
+  function rfX(intensityValue) { return RF.L + (Math.log10(intensityValue) - RF.xMin) / (RF.xMax - RF.xMin) * (RF.W - RF.L - RF.R); }
   function rfY(tf) { return RF.T + (1 - (Math.log10(tf) - RF.yMin) / (RF.yMax - RF.yMin)) * (RF.H - RF.T - RF.B); }
 
   /* narrow draws the same chart in a NARROW_W unit box so phone text stays near 11px */
@@ -261,16 +261,16 @@
     out += labels.join('');
 
     const dots = [
-      { key: 'decode1', ai: Math.max(0.5, metrics.decodeSingle.intensity), tf: Math.max(1.05, metrics.decodeSingle.achievedTflops), label: 'Decode, 1 sequence', cls: 'dot-decode1' },
-      { key: 'decode', ai: Math.max(0.5, metrics.decode.intensity), tf: Math.max(1.05, metrics.decode.achievedTflops), label: 'Decode, ' + cfg.concurrentSeqs + (cfg.concurrentSeqs === 1 ? ' sequence' : ' sequences'), cls: 'dot-decode' },
-      { key: 'prefill', ai: Math.max(0.5, metrics.prefill.intensity), tf: Math.max(1.05, metrics.prefill.achievedTflops), label: 'Prefill, ' + num(cfg.promptTokens) + ' tokens', cls: 'dot-prefill' }
+      { key: 'decode1', intensityValue: Math.max(0.5, metrics.decodeSingle.intensity), tf: Math.max(1.05, metrics.decodeSingle.achievedTflops), label: 'Decode, 1 sequence', cls: 'dot-decode1' },
+      { key: 'decode', intensityValue: Math.max(0.5, metrics.decode.intensity), tf: Math.max(1.05, metrics.decode.achievedTflops), label: 'Decode, ' + cfg.concurrentSeqs + (cfg.concurrentSeqs === 1 ? ' sequence' : ' sequences'), cls: 'dot-decode' },
+      { key: 'prefill', intensityValue: Math.max(0.5, metrics.prefill.intensity), tf: Math.max(1.05, metrics.prefill.achievedTflops), label: 'Prefill, ' + num(cfg.promptTokens) + ' tokens', cls: 'dot-prefill' }
     ];
     const hovering = hoverAi && hoverAi > 0;
     dots.forEach(function (d, i) {
-      const x = rfX(Math.min(d.ai, Math.pow(10, RF.xMax))), y = rfY(d.tf);
+      const x = rfX(Math.min(d.intensityValue, Math.pow(10, RF.xMax))), y = rfY(d.tf);
       const anchor = x > RF.W - 170 ? 'end' : 'start';
       const dx = anchor === 'end' ? -10 : 10;
-      out += '<circle class="rf-dot ' + d.cls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="6"><title>' + esc(d.label + ', ' + num(d.ai, 1) + ' FLOP/B, ' + num(d.tf, 1) + ' TFLOPS') + '</title></circle>';
+      out += '<circle class="rf-dot ' + d.cls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="6"><title>' + esc(d.label + ', ' + num(d.intensityValue, 1) + ' FLOP/B, ' + num(d.tf, 1) + ' TFLOPS') + '</title></circle>';
       if (narrow && d.key === 'prefill' && y < rfY(100)) {
         /* near the ceilings the label would sit on the roof and the GPU names, so it goes above them;
            the crosshair readout uses that band while a finger is on the chart */
@@ -396,10 +396,10 @@
       out += '<th scope="row">' + esc(p.label) + '</th>';
       out += '<td><label class="sr-only" for="' + id + '-model">Model for ' + esc(p.label) + '</label><select id="' + id + '-model">' + E.MODELS.map(function (m) { return '<option value="' + m.id + '"' + (m.id === p.modelId ? ' selected' : '') + '>' + esc(m.name) + '</option>'; }).join('') + '</select></td>';
       out += '<td><label class="sr-only" for="' + id + '-gpu">GPU for ' + esc(p.label) + '</label><select id="' + id + '-gpu">' + E.GPU_IDS.map(function (g) { return '<option value="' + g + '"' + (g === p.gpuId ? ' selected' : '') + '>' + esc(E.GPUS[g].short) + '</option>'; }).join('') + '</select></td>';
-      out += '<td class="r"><label class="sr-only" for="' + id + '-gpus">GPU count for ' + esc(p.label) + '</label><input type="number" id="' + id + '-gpus" min="1" max="64" step="1" value="' + p.gpus + '"></td>';
+      out += '<td class="r"><label class="sr-only" for="' + id + '-gpus">GPU count for ' + esc(p.label) + '</label><input type="number" id="' + id + '-gpus" min="1" max="64" step="1" value="' + esc(p.gpus) + '"></td>';
       out += '<td><label class="sr-only" for="' + id + '-tp">Tensor parallel size for ' + esc(p.label) + '</label><select id="' + id + '-tp">' + E.TP_CHOICES.map(function (t) { return '<option value="' + t + '"' + (t === p.tp ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></td>';
       out += '<td><label class="sr-only" for="' + id + '-prec">Weight precision for ' + esc(p.label) + '</label><select id="' + id + '-prec">' + E.PRECISION_IDS.map(function (q) { return '<option value="' + q + '"' + (q === p.weightPrecision ? ' selected' : '') + '>' + esc(E.PRECISIONS[q].label) + '</option>'; }).join('') + '</select></td>';
-      out += '<td class="r"><label class="sr-only" for="' + id + '-cost">Dollars per GPU hour for ' + esc(p.label) + '</label><input type="number" id="' + id + '-cost" min="0" step="0.05" value="' + (p.costPerGpuHour == null ? '' : p.costPerGpuHour) + '" placeholder="enter rate"></td>';
+      out += '<td class="r"><label class="sr-only" for="' + id + '-cost">Dollars per GPU hour for ' + esc(p.label) + '</label><input type="number" id="' + id + '-cost" min="0" step="0.05" value="' + esc(p.costPerGpuHour == null ? '' : p.costPerGpuHour) + '" placeholder="enter rate"></td>';
       out += '</tr>';
     });
     out += '</tbody></table>';
@@ -483,6 +483,130 @@
     return out;
   }
 
+  /* ---------- capacity planner deck ---------- */
+
+  function verdictClass(v) {
+    return v === 'fits' ? 'pl-table-fit' : v === 'tight' ? 'pl-table-tight' : 'pl-table-oom';
+  }
+
+  function renderPlannerSweep(sweep) {
+    let out = '';
+    sweep.cells.forEach(function (c) {
+      out += '<tr><th scope="row">' + esc(c.gpuShort) + '</th><td class="r num">' + c.tp + '</td>' +
+        '<td class="' + verdictClass(c.verdict) + '">' + esc(c.verdict) + '</td>' +
+        '<td class="r num">' + num(c.weightsGiB, 1) + ' GiB</td>' +
+        '<td class="r num">' + num(c.kvPoolGiB, 1) + ' GiB</td>' +
+        '<td class="r num">' + fmtIntSafe(c.maxSeqs) + '</td></tr>';
+    });
+    return out;
+  }
+
+  function fmtIntSafe(n) { return num(n, 0); }
+
+  function renderPlannerSweepNote(sweep) {
+    return sweep.fittingCount + ' of ' + sweep.cells.length + ' layouts fit or are tight. ' +
+      (sweep.firstFitting ? 'First fitting reference layout: ' + esc(sweep.firstFitting.gpuShort) + ' at TP ' + sweep.firstFitting.tp + '.' : 'No layout fits this scenario.');
+  }
+
+  function renderPlannerPrecision(trade) {
+    let out = '';
+    trade.rows.forEach(function (r) {
+      out += '<tr><th scope="row">' + esc(r.label) + '</th><td class="r num">' + num(r.weightsGiB, 1) + ' GiB</td>' +
+        '<td class="r num">' + num(r.kvPoolGiB, 1) + ' GiB</td>' +
+        '<td class="' + verdictClass(r.verdict) + '">' + esc(r.verdict) + (r.fallback ? ' (FP16 rate)' : '') + '</td></tr>';
+    });
+    return out;
+  }
+
+  function renderPlannerPrecisionNote(trade) {
+    return trade.rows.length + ' weight precisions allowed. Lightest that fits: ' +
+      (trade.lightestFitting ? esc(trade.lightestFitting) : 'none') + '.';
+  }
+
+  function plannerLineChart(points, opts) {
+    opts = opts || {};
+    const data = (Array.isArray(points) ? points : []).filter(function (point) {
+      return point && Number.isFinite(point.x) && Number.isFinite(point.y);
+    });
+    if (!data.length) return '<p>No finite chart points.</p>';
+    const W = 420, H = 210, L = 56, R = 12, T = 18, B = 40;
+    const plotW = W - L - R, plotH = H - T - B;
+    const xs = data.map(function (p) { return p.x; });
+    const ys = data.map(function (p) { return p.y; });
+    const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+    const minY = Math.min.apply(null, ys.concat([0])), maxY = Math.max.apply(null, ys.concat([1]));
+    const X = function (v, index) {
+      return L + (opts.bars ? (index + 0.5) / data.length :
+        (maxX > minX ? (v - minX) / (maxX - minX) : 0.5)) * plotW;
+    };
+    const Y = function (v) { return T + plotH - (v - minY) / (maxY - minY) * plotH; };
+    const tick = function (v) {
+      return Math.abs(v) >= 1e6 ? num(v / 1e6, 1) + 'M' : Math.abs(v) >= 1000 ? num(v / 1000, 1) + 'k' : num(v, 1);
+    };
+    let bars = '';
+    if (opts.bars) {
+      const bw = plotW / data.length * 0.55;
+      data.forEach(function (p, i) {
+        bars += '<rect class="pl-bar" x="' + (X(p.x, i) - bw / 2).toFixed(2) + '" y="' + Y(p.y).toFixed(2) + '" width="' + bw.toFixed(2) +
+          '" height="' + Math.max(0, T + plotH - Y(p.y)).toFixed(2) + '"><title>' +
+          esc(p.label + ' ' + num(p.y, 1)) + '</title></rect>';
+      });
+    }
+    const line = data.map(function (p, i) { return X(p.x, i).toFixed(2) + ',' + Y(p.y).toFixed(2); }).join(' ');
+    const dots = data.map(function (p, i) {
+      return '<circle class="pl-dot" cx="' + X(p.x, i).toFixed(2) + '" cy="' + Y(p.y).toFixed(2) + '" r="3"><title>' +
+        esc(p.label + ' ' + num(p.y, 1)) + '</title></circle>';
+    }).join('');
+    const xTicks = opts.bars ? data.map(function (p, i) {
+      return '<text class="pl-text" x="' + X(p.x, i).toFixed(2) + '" y="' + (H - 23) + '" text-anchor="middle">' + esc(tick(p.x)) + '</text>';
+    }).join('') : '<text class="pl-text" x="' + L + '" y="' + (H - 23) + '">' + esc(tick(minX)) + '</text>' +
+      '<text class="pl-text" x="' + (W - R) + '" y="' + (H - 23) + '" text-anchor="end">' + esc(tick(maxX)) + '</text>';
+    return '<svg class="pl-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opts.aria || 'Capacity planner chart') + '">' +
+      '<line class="pl-axis" x1="' + L + '" y1="' + (T + plotH) + '" x2="' + (W - R) + '" y2="' + (T + plotH) + '"/>' +
+      '<line class="pl-axis" x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + plotH) + '"/>' +
+      '<text class="pl-text" x="' + (L - 5) + '" y="' + (T + 4) + '" text-anchor="end">' + esc(tick(maxY)) + '</text>' +
+      '<text class="pl-text" x="' + (L - 5) + '" y="' + (T + plotH) + '" text-anchor="end">' + esc(tick(minY)) + '</text>' +
+      '<text class="pl-text" x="12" y="' + (T + plotH / 2) + '" text-anchor="middle" transform="rotate(-90 12 ' + (T + plotH / 2) + ')">' + esc(opts.yLabel || '') + '</text>' +
+      (opts.bars ? bars : '<polyline class="pl-line" points="' + line + '"/>') + dots + xTicks +
+      '<text class="pl-text" x="' + (W / 2) + '" y="' + (H - 5) + '" text-anchor="middle">' + esc(opts.xLabel || '') + '</text>' +
+      '</svg>';
+  }
+
+  function renderPlannerEnvelope(env) {
+    const pts = env.points.map(function (p) { return { x: p.contextTokens, y: p.maxSeqs, label: fmtIntSafe(p.contextTokens) + ' tokens' }; });
+    return plannerLineChart(pts, { aria: 'Full length sequences that fit versus context length', xLabel: 'context length (tokens)', yLabel: 'sequences' });
+  }
+
+  function renderPlannerEnvelopeNote(env) {
+    const first = env.points[0], last = env.points[env.points.length - 1];
+    return env.points.length + ' context lengths. Full sequences fall from ' + fmtIntSafe(first ? first.maxSeqs : 0) +
+      ' at ' + fmtIntSafe(first ? first.contextTokens : 0) + ' tokens to ' + fmtIntSafe(last ? last.maxSeqs : 0) +
+      ' at ' + fmtIntSafe(last ? last.contextTokens : 0) + ' tokens.';
+  }
+
+  function renderPlannerSensitivity(sens) {
+    const pts = sens.points.map(function (p) { return { x: p.value, y: p.ttftMs, label: String(p.value) }; });
+    return plannerLineChart(pts, { aria: 'Time to first token versus the selected config parameter', xLabel: sens.paramKey, yLabel: 'TTFT ms' });
+  }
+
+  function renderPlannerSensitivityNote(sens) {
+    if (!sens.points.length) return 'No finite sweep points.';
+    return sens.points.length + ' recomputations of ' + esc(sens.paramKey) + '. ' +
+      'TTFT ranges from ' + num(Math.min.apply(null, sens.points.map(function (p) { return p.ttftMs; })), 1) +
+      ' to ' + num(Math.max.apply(null, sens.points.map(function (p) { return p.ttftMs; })), 1) + ' ms.';
+  }
+
+  function renderPlannerThroughput(curve) {
+    const pts = curve.points.filter(function (p) { return p.feasible; }).map(function (p) { return { x: p.batch, y: p.tokensPerSecReplica, label: 'batch ' + p.batch }; });
+    if (!pts.length) return '<p>No sampled batch fits the memory budget.</p>';
+    return plannerLineChart(pts, { aria: 'Replica throughput versus concurrent sequences', xLabel: 'concurrent sequences', yLabel: 'tokens/s', bars: true });
+  }
+
+  function renderPlannerThroughputNote(curve) {
+    return 'Analytical peak ' + num(curve.peakTokensPerSecReplica, 0) + ' tokens/s per replica across ' + curve.points.filter(function (p) { return p.feasible; }).length +
+      ' fitting sampled batches. Batches that exceed memory are excluded.';
+  }
+
   /* ---------- method tables ---------- */
 
   function renderHardwareTable() {
@@ -512,6 +636,12 @@
     renderTtftChart: renderTtftChart, ttftIndexFromX: ttftIndexFromX, renderTtftReadout: renderTtftReadout,
     renderPoolEditor: renderPoolEditor, renderRouterSummary: renderRouterSummary, renderPolicyTable: renderPolicyTable,
     renderPoolLoad: renderPoolLoad, renderDecisionTable: renderDecisionTable, renderProbeResult: renderProbeResult,
-    renderHardwareTable: renderHardwareTable, renderModelTable: renderModelTable, memorySummary: memorySummary
+    renderHardwareTable: renderHardwareTable, renderModelTable: renderModelTable, memorySummary: memorySummary,
+    renderPlannerSweep: renderPlannerSweep, renderPlannerSweepNote: renderPlannerSweepNote,
+    renderPlannerPrecision: renderPlannerPrecision, renderPlannerPrecisionNote: renderPlannerPrecisionNote,
+    renderPlannerEnvelope: renderPlannerEnvelope, renderPlannerEnvelopeNote: renderPlannerEnvelopeNote,
+    renderPlannerSensitivity: renderPlannerSensitivity, renderPlannerSensitivityNote: renderPlannerSensitivityNote,
+    renderPlannerThroughput: renderPlannerThroughput, renderPlannerThroughputNote: renderPlannerThroughputNote,
+    plannerLineChart: plannerLineChart
   };
 }));

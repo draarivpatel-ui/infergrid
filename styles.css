@@ -64,7 +64,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { overflow-x: clip; scroll-behavior: smooth; scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
+html { overflow-x: clip; scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; overflow-x: clip;
   background: var(--color-paper); color: var(--color-ink);
@@ -313,6 +313,23 @@ pre.code.small { border: var(--rule) solid var(--color-line); border-radius: var
 .site-footer { border-top: var(--rule) solid var(--color-line); padding-block: var(--space-6); margin-top: var(--space-6); }
 .foot { display: flex; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .foot p { margin: 0; font-size: var(--text-sm); color: var(--color-ink-2); }
+
+/* capacity planner deck */
+.planner-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+.planner-grid .panel { margin-bottom: 0; }
+.planner-grid select { width: 100%; margin-bottom: var(--space-3); }
+.pl-svg { display: block; width: 100%; height: auto; }
+.pl-svg .pl-axis { stroke: var(--color-ink-2); stroke-width: 1; }
+.pl-svg .pl-text { fill: var(--color-ink-2); font-family: var(--font-mono); font-size: 11px; }
+.pl-svg .pl-line { fill: none; stroke: var(--color-signal); stroke-width: 2; }
+.pl-svg .pl-dot { fill: var(--color-signal); }
+.pl-svg .pl-bar { fill: var(--color-signal); opacity: 0.82; }
+.pl-table-fit { color: var(--color-signal); }
+.pl-table-tight { color: var(--color-amber); }
+.pl-table-oom { color: var(--color-ink-2); }
+@media (max-width: 760px) {
+  .planner-grid { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* motion, transform and opacity only */
 @media (prefers-reduced-motion: no-preference) {

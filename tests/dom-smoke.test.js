@@ -246,7 +246,7 @@ test('stylesheet starts with the Hallmark stamp and respects reduced motion', ()
 
 /* ---------- renderers ---------- */
 
-const SCN = { modelId: 'llama-3.1-70b', gpuId: 'h100', tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', promptTokens: 4000, outputTokens: 300, concurrentSeqs: 32 };
+const SCN = { modelId: 'boreal-70b', gpuId: 'h100', tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', promptTokens: 4000, outputTokens: 300, concurrentSeqs: 32 };
 
 test('esc neutralizes markup and quotes', () => {
   assert.equal(R.esc('<img src=x onerror="a">&\''), '&lt;img src=x onerror=&quot;a&quot;&gt;&amp;&#39;');
@@ -308,8 +308,8 @@ test('roofline chart marks decode and prefill and supports a hover crosshair', (
 });
 
 test('roofline hover mapping round trips through the log axis', () => {
-  const ai = R.rooflineAiFromX(58 + (620 - 58 - 18) / 2);
-  assert.ok(ai > 10 && ai < 1000);
+  const intensityValue = R.rooflineAiFromX(58 + (620 - 58 - 18) / 2);
+  assert.ok(intensityValue > 10 && intensityValue < 1000);
   assert.ok(R.rooflineAiFromX(-100) < 1);
 });
 
@@ -373,7 +373,7 @@ test('mounting fills every result region with real content', () => {
   assert.match(doc.els['wb-roofline'].innerHTML, /<svg/);
   assert.match(doc.els['wb-ttft'].innerHTML, /<svg/);
   assert.match(doc.els['hero-hbm'].innerHTML, /hero-bar/);
-  assert.match(doc.els['hero-caption'].textContent, /Llama-3\.1-70B-Instruct/);
+  assert.match(doc.els['hero-caption'].textContent, /Boreal-70B-Instruct/);
   assert.match(doc.els['r-summary'].innerHTML, /Requests meeting both targets/);
   assert.equal((doc.els['r-table'].innerHTML.match(/<tr><th scope="row">/g) || []).length, 120);
   assert.match(doc.els['ex-code'].textContent, /services:/);
@@ -415,7 +415,7 @@ test('moving the concurrency slider changes the verdict', () => {
 
 test('changing the model resets weight precision to the native one and relists the options', () => {
   const { doc, app } = mountApp();
-  doc.els['f-model'].value = 'llama-3.1-405b-fp8';
+  doc.els['f-model'].value = 'cinder-405b-fp8';
   doc.els['f-model'].fire('change');
   assert.equal(app.state.scenario.weightPrecision, 'fp8');
   assert.equal(doc.els['f-wprec'].innerHTML.match(/<option/g).length, 1);
@@ -428,7 +428,7 @@ test('an invalid tensor parallel choice shows the invalid layout verdict', () =>
   doc.els['f-gpu'].value = 'l40s';
   doc.els['f-gpu'].fire('change');
   assert.ok(/Out of memory|Invalid layout|Fits/.test(doc.els['wb-verdict'].innerHTML));
-  doc.els['f-model'].value = 'deepseek-r1-distill-qwen-32b';
+  doc.els['f-model'].value = 'ember-32b';
   doc.els['f-model'].fire('change');
   doc.els['f-tp'].value = '8';
   doc.els['f-tp'].fire('change');
@@ -509,9 +509,9 @@ test('slider helpers map tokens to the log scale and back', () => {
 
 test('the API key never appears in any rendered output', async () => {
   const { doc, app } = mountApp();
-  doc.els['pr-key'].value = 'sk-test-secret-123';
+  doc.els['pr-key'].value = 'fixture-key';
   await app.runProbe('replay');
-  assert.ok(!allHtml(doc).includes('sk-test-secret-123'));
+  assert.ok(!allHtml(doc).includes('fixture-key'));
 });
 
 test('changing an unrelated control does not round the preset prompt length', () => {
@@ -644,7 +644,7 @@ test('TTFT chart highlights the selected burst and keeps end labels apart', () =
 });
 
 test('memory diagram sizes bars to fit and distinguishes idle KV from live KV', () => {
-  const one = R.renderMemoryDiagram(E.computeModelFootprint(Object.assign({}, BASE_FOR_DOM(), { tp: 1, weightPrecision: 'fp16', modelId: 'llama-3.1-8b', concurrentSeqs: 4 })));
+  const one = R.renderMemoryDiagram(E.computeModelFootprint(Object.assign({}, BASE_FOR_DOM(), { tp: 1, weightPrecision: 'fp16', modelId: 'atlas-8b', concurrentSeqs: 4 })));
   assert.match(one, /all 1 GPU of one replica/);
   assert.match(one, /fill="url\(#hatch-idle\)"/);
   const widths = [...one.matchAll(/class="seg-weights" x="[0-9.]+" y="[0-9.]+" width="([0-9.]+)"/g)].map((m) => Number(m[1]));
@@ -678,9 +678,9 @@ test('keyboard navigation of the export tabs wraps, jumps and keeps one tab stop
 
 test('pool editor edits reset dependent fields and preserve typed costs', () => {
   const { doc, app } = mountApp();
-  doc.getElementById('pool-3-model').value = 'llama-3.1-405b-fp8';
+  doc.getElementById('pool-3-model').value = 'cinder-405b-fp8';
   doc.els['r-pools'].fire('change');
-  assert.equal(app.state.pools[3].modelId, 'llama-3.1-405b-fp8');
+  assert.equal(app.state.pools[3].modelId, 'cinder-405b-fp8');
   assert.equal(app.state.pools[3].weightPrecision, 'fp8');
   const price = E.GPUS.l40s.listPricePerGpuHour;
   doc.els['r-pools'].innerHTML = R.renderPoolEditor(app.state.pools);
@@ -729,12 +729,12 @@ test('a live probe that cannot reach the endpoint reports a readable failure', a
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   try {
     doc.els['pr-model'].value = 'some/model';
-    doc.els['pr-key'].value = 'sk-should-not-leak';
+    doc.els['pr-key'].value = 'fixture-key';
     await app.runProbe('live');
     assert.match(doc.els['pr-result'].innerHTML, /Probe failed/);
     assert.match(doc.els['pr-result'].innerHTML, /could not reach the endpoint/);
     assert.equal(doc.els['pr-status'].textContent, 'The probe did not complete.');
-    assert.ok(!allHtml(doc).includes('sk-should-not-leak'));
+    assert.ok(!allHtml(doc).includes('fixture-key'));
     await app.listModels();
     assert.match(doc.els['pr-status'].textContent, /Could not list models/);
   } finally {
@@ -758,7 +758,7 @@ test('listing models fills the datalist with escaped ids', async () => {
 
 test('select options mark the current value as selected', () => {
   const { doc } = mountApp();
-  assert.match(doc.els['f-model'].innerHTML, /<option value="llama-3\.1-70b" selected>/);
+  assert.match(doc.els['f-model'].innerHTML, /<option value="boreal-70b" selected>/);
   assert.equal((doc.els['f-model'].innerHTML.match(/ selected/g) || []).length, 1);
   assert.match(doc.els['f-tp'].innerHTML, /<option value="4" selected>/);
 });

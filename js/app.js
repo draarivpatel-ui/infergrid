@@ -47,6 +47,7 @@
       pools: initialPools(),
       router: { count: first.workload.count, seed: 20261030, sloTtftMs: first.workload.sloTtftMs, sloItlMs: first.workload.sloItlMs },
       exportTab: 'compose', exportSource: 'cluster', ttftIndex: 3, hoverAi: null,
+      planner: { ctxSteps: 7, sensParam: 'concurrentSeqs' },
       last: {}
     };
 
@@ -64,6 +65,11 @@
     function schedule(fn) {
       if (win && win.requestAnimationFrame) win.requestAnimationFrame(fn); else fn();
     }
+    // Forms never navigate: Enter in a control recalculates, not submits.
+    ['scenario', 'probe-form'].forEach(function (id) {
+      const f = $(id);
+      if (f) f.addEventListener('submit', function (ev) { ev.preventDefault(); });
+    });
 
     /* ---------- scenario ---------- */
 
@@ -133,6 +139,42 @@
       setText('o-ttft-inspect', 'Burst of ' + R.BATCHES[state.ttftIndex]);
     }
 
+    function plannerContextList(cfg, steps) {
+      // Normalize first so maxModelLen is always defined, even when the raw
+      // scenario object omits it. Otherwise the sweep would contain NaN.
+      const norm = E.normalizeConfig(cfg);
+      const max = Math.min(norm.maxModelLen, E.getModel(norm.modelId).contextMax);
+      const seq = norm.promptTokens + norm.outputTokens;
+      const list = [];
+      const denom = Math.max(1, steps - 1);
+      for (let i = 0; i < steps; i++) {
+        const t = Math.min(max, Math.max(512, Math.round(512 * Math.pow(max / 512, i / denom))));
+        if (list.indexOf(t) === -1) list.push(t);
+      }
+      if (list.indexOf(seq) === -1 && seq <= max) list.push(seq);
+      return list.sort(function (a, b) { return a - b; });
+    }
+
+    function renderPlanner() {
+      const cfg = scenarioConfig();
+      const sweep = E.memoryHeadroomSweep(cfg);
+      const trade = E.precisionTradeoff(cfg);
+      const envelope = E.kvCapacityEnvelope(cfg, plannerContextList(cfg, state.planner.ctxSteps));
+      const sens = E.configSensitivity(cfg, state.planner.sensParam, [0.25, 0.5, 0.75, 1, 1.5, 2, 3]);
+      const curve = E.throughputCurve(cfg);
+      state.last.planner = { sweep: sweep, trade: trade, envelope: envelope, sens: sens, curve: curve };
+      setHtml('pl-sweep-body', R.renderPlannerSweep(sweep));
+      setText('pl-sweep-note', R.renderPlannerSweepNote(sweep));
+      setHtml('pl-precision-body', R.renderPlannerPrecision(trade));
+      setText('pl-precision-note', R.renderPlannerPrecisionNote(trade));
+      setHtml('pl-envelope', R.renderPlannerEnvelope(envelope));
+      setText('pl-envelope-note', R.renderPlannerEnvelopeNote(envelope));
+      setHtml('pl-sensitivity', R.renderPlannerSensitivity(sens));
+      setText('pl-sensitivity-note', R.renderPlannerSensitivityNote(sens));
+      setHtml('pl-throughput', R.renderPlannerThroughput(curve));
+      setText('pl-throughput-note', R.renderPlannerThroughputNote(curve));
+    }
+
     function recomputeScenario() {
       const cfg = scenarioConfig();
       const fp = E.computeModelFootprint(cfg);
@@ -150,6 +192,7 @@
       setHtml('wb-steps', R.renderSteps(fp));
       renderHero();
       renderExport();
+      renderPlanner();
     }
 
     /* The live bar shows the verdict while the controls are on screen and the full verdict card is not. */
@@ -173,6 +216,12 @@
       setHtml('wb-roofline', R.renderRoofline(m, state.hoverAi, isNarrow()));
       const dBound = m.decode.intensity < m.ridge ? 'below' : 'above';
       setText('rf-note', 'Decode lands at ' + R.num(m.decode.intensity, 1) + ' FLOP per byte, ' + dBound + ' the ridge point of ' + R.num(m.ridge, 0) + ', so it is ' + m.decode.boundBy + ' bound. Prefill lands at ' + R.num(m.prefill.intensity, 0) + ' FLOP per byte and is ' + m.prefill.boundBy + ' bound.');
+      let readout = '';
+      if (state.hoverAi && state.hoverAi > 0) {
+        const c = E.rooflineCurve(m.cfg.gpuId, m.cfg.weightPrecision, m.cfg.efficiency);
+        readout = R.num(state.hoverAi, 1) + ' FLOP/B gives ' + R.num(Math.min(c.peakTflops, state.hoverAi * c.bandwidthTBs), 1) + ' TFLOPS';
+      }
+      setText('o-rf-inspect', readout);
     }
 
     function renderTtft() {
@@ -253,9 +302,11 @@
           p.costPerGpuHour = E.GPUS[nextGpu].listPricePerGpuHour;
         } else {
           const c = get('cost').value;
-          p.costPerGpuHour = c === '' ? null : Number(c);
+          // A negative rate is nonsense pricing; clamp to free rather than
+          // letting it invert router economics.
+          p.costPerGpuHour = c === '' ? null : Math.max(0, Number(c));
         }
-        p.gpus = Math.max(1, Math.round(Number(get('gpus').value) || p.gpus));
+        p.gpus = Math.min(64, Math.max(1, Math.round(Number(get('gpus').value) || p.gpus)));
         p.tp = Number(get('tp').value) || p.tp;
       });
     }
@@ -310,7 +361,7 @@
 
     function renderExport() {
       const pools = exportPools();
-      if (!pools.length) { setText('ex-code', 'Enable at least one pool, or export the workbench scenario.'); setHtml('ex-warnings', ''); return; }
+      if (!pools.length) { state.last.manifest = null; setText('ex-code', 'Enable at least one pool, or export the workbench scenario.'); setHtml('ex-warnings', ''); return; }
       const manifest = E.exportClusterManifest(pools);
       state.last.manifest = manifest;
       setText('ex-code', manifest[FILES[state.exportTab].key]);
@@ -354,9 +405,10 @@
 
     function probeInputs() {
       const val = function (id) { const el = $(id); return el ? el.value : ''; };
+      const clampNum = function (v, d, hi) { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(1, Math.round(n))) : d; };
       return {
         baseUrl: val('pr-url').trim(), apiKey: val('pr-key'), model: val('pr-model').trim(),
-        promptTokens: Number(val('pr-prompt')) || 256, maxTokens: Number(val('pr-max')) || 64
+        promptTokens: clampNum(val('pr-prompt'), 256, 8192), maxTokens: clampNum(val('pr-max'), 64, 512)
       };
     }
 
@@ -420,6 +472,15 @@
       });
       on('r-pools', ['input', 'change'], function () { readPools(); recomputeRouter(); });
       on('r-reset', ['click'], function () { state.pools = initialPools(); renderPoolEditor(); recomputeRouter(); });
+      on('pl-ctx-steps', ['input', 'change'], function () {
+        state.planner.ctxSteps = Math.max(3, Math.min(12, Number($('pl-ctx-steps').value) || 7));
+        setText('pl-ctx-out', String(state.planner.ctxSteps));
+        renderPlanner();
+      });
+      on('pl-sens-param', ['change'], function () {
+        state.planner.sensParam = $('pl-sens-param').value || 'concurrentSeqs';
+        renderPlanner();
+      });
       on('f-ttft-inspect', ['input', 'change'], function () {
         state.ttftIndex = Number($('f-ttft-inspect').value) || 0;
         renderTtft();
@@ -437,10 +498,21 @@
         if (!svg || !svg.getBoundingClientRect) return;
         const rect = svg.getBoundingClientRect();
         const w = Number(svg.getAttribute('data-plot').split(',')[2]);
-        const ai = R.rooflineAiFromX((ev.clientX - rect.left) / rect.width * w);
-        schedule(function () { state.hoverAi = ai; renderRoofline(); });
+        const intensityValue = R.rooflineAiFromX((ev.clientX - rect.left) / rect.width * w);
+        schedule(function () { state.hoverAi = intensityValue; renderRoofline(); });
       });
       on('wb-roofline', ['pointerleave'], function () { state.hoverAi = null; renderRoofline(); });
+      on('f-rf-inspect', ['input', 'change'], function () {
+        // Keyboard access to the same readout the pointer crosshair gives.
+        const v = Number($('f-rf-inspect').value);
+        const box = $('wb-roofline');
+        const svg = box && box.querySelector ? box.querySelector('svg') : null;
+        const plot = svg && svg.getAttribute ? String(svg.getAttribute('data-plot') || '').split(',') : [];
+        const xMin = plot.length > 4 ? Number(plot[3]) : -0.3;
+        const xMax = plot.length > 4 ? Number(plot[4]) : 4.3;
+        state.hoverAi = Math.pow(10, xMin + (v / 100) * (xMax - xMin));
+        renderRoofline();
+      });
       on('ex-tabs', ['click'], function (ev) {
         const t = ev.target && ev.target.closest ? ev.target.closest('[data-tab]') : null;
         if (t) selectTab(t.getAttribute('data-tab'));

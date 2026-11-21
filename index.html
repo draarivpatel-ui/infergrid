@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>InferGrid | Open weight LLM capacity planner and GPU routing workbench</title>
-<meta name="description" content="InferGrid is an open source, offline first planner for open weight LLM serving. Exact KV cache and weight memory, roofline TTFT and inter token latency, a Pareto request router and vLLM manifests for H100, H200, L40S and A100 clusters.">
+<title>InferGrid | Open weight text model capacity planner and GPU routing workbench</title>
+<meta name="description" content="InferGrid is an open source, offline first planner for open weight text model serving. Exact KV cache and weight memory, roofline TTFT and inter token latency, a Pareto request router and serving engine manifests for H100, H200, L40S and A100 clusters.">
 <meta name="theme-color" content="#F6F4EE">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src http: https:; object-src 'none'; base-uri 'none'">
 <link rel="canonical" href="https://aariv.me/infergrid/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="InferGrid">
 <meta property="og:title" content="InferGrid | Know where your VRAM goes">
-<meta property="og:description" content="An open source capacity planner, KV cache calculator and multi GPU routing workbench for open weight LLMs on NVIDIA clusters. Works offline with no key.">
+<meta property="og:description" content="An open source capacity planner, KV cache calculator and multi GPU routing workbench for open weight text models on GPU clusters. Works offline with no key.">
 <meta property="og:url" content="https://aariv.me/infergrid/">
 <meta property="og:image" content="https://aariv.me/infergrid/img/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +20,7 @@
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="InferGrid | Know where your VRAM goes">
-<meta name="twitter:description" content="Exact KV cache math, roofline latency, a Pareto router and vLLM manifests for open weight models on NVIDIA GPUs.">
+<meta name="twitter:description" content="Exact KV cache math, roofline latency, a Pareto router and serving engine manifests for open weight text models on accelerator GPUs.">
 <meta name="twitter:image" content="https://aariv.me/infergrid/img/og.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141615'/%3E%3Crect x='6' y='6' width='9' height='9' fill='%2310B981'/%3E%3Crect x='17' y='6' width='9' height='9' fill='%230F766E'/%3E%3Crect x='6' y='17' width='9' height='9' fill='%230F766E'/%3E%3Crect x='17' y='17' width='9' height='9' fill='%23D97706'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="fonts.css">
@@ -54,7 +55,6 @@
 <section class="hero wrap" aria-labelledby="hero-title">
   <div class="hero-copy">
     <h1 id="hero-title">Know where your VRAM goes.</h1>
-    <p class="lede">InferGrid plans open weight LLM serving on NVIDIA GPUs. Move a slider and watch weights, KV cache and free HBM re-flow on every card, with time to first token and inter token latency from the roofline.</p>
     <div class="cta-row">
       <a class="btn btn-primary" href="#workbench">Open the workbench</a>
       <a class="btn btn-quiet" href="#method">Read the physics</a>
@@ -72,7 +72,7 @@
   <section class="wrap noscript-box" aria-labelledby="ns-title">
     <h2 id="ns-title">JavaScript is needed for the workbench</h2>
     <p>InferGrid is a static page. The planner, router and exporter run in your browser with no server, so they need JavaScript. Without it you can still read the method, or clone the repository and run the same engine in Node with <code>node --test tests/</code>.</p>
-    <p>For a sense of the math, Llama-3.1-70B stores 2 x 80 layers x 8 KV heads x 128 head dim x 2 bytes, which is 327,680 bytes of KV cache for every token in FP16.</p>
+    <p>For a sense of the math, Boreal-70B stores 2 x 80 layers x 8 KV heads x 128 head dim x 2 bytes, which is 327,680 bytes of KV cache for every token in FP16.</p>
   </section>
 </noscript>
 
@@ -89,7 +89,7 @@
   </div>
 
   <div class="wb-grid">
-    <form id="scenario" class="panel controls" autocomplete="off" aria-label="Scenario controls" onsubmit="return false">
+    <form id="scenario" class="panel controls" autocomplete="off" aria-label="Scenario controls">
       <h3 class="small-title">Scenario</h3>
       <div class="field">
         <label for="f-model">Model</label>
@@ -175,6 +175,10 @@
         <p class="fine">Hover the chart to read the ceiling at any arithmetic intensity. Dots show where prefill and decode land after communication and launch overhead.</p>
         <div id="wb-roofline" class="chart-box"></div>
         <p id="rf-note" class="fine"></p>
+        <div class="field inspect">
+          <div class="field-line"><label for="f-rf-inspect">Inspect arithmetic intensity</label><output id="o-rf-inspect" for="f-rf-inspect" class="num"></output></div>
+          <input type="range" id="f-rf-inspect" min="0" max="100" step="1" value="50">
+        </div>
       </div>
 
       <div class="panel">
@@ -200,6 +204,50 @@
   </div>
 </section>
 
+<section class="planner wrap" id="planner" aria-labelledby="pl-title">
+  <div class="section-head">
+    <h2 id="pl-title">Capacity planner across the whole cluster</h2>
+    <p>One scenario, every GPU and tensor parallel layout, every allowed weight precision, and the KV envelope across context lengths. Each cell is a real engine recomputation, not an interpolation.</p>
+  </div>
+  <div class="planner-grid">
+    <div class="panel">
+      <h3 class="small-title">Memory headroom across GPUs and TP</h3>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Memory headroom sweep"><table class="data compact" id="pl-sweep"><caption class="sr-only">Fit verdict and KV headroom per GPU and tensor parallel layout</caption><thead><tr><th scope="col">GPU</th><th scope="col" class="r">TP</th><th scope="col">Verdict</th><th scope="col" class="r">Weights</th><th scope="col" class="r">KV pool</th><th scope="col" class="r">Full seqs</th></tr></thead><tbody id="pl-sweep-body"></tbody></table></div>
+      <p class="fine" id="pl-sweep-note"></p>
+    </div>
+    <div class="panel">
+      <h3 class="small-title">Precision tradeoff</h3>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Weight precision tradeoff"><table class="data compact" id="pl-precision"><caption class="sr-only">Weight precision tradeoff for the current scenario</caption><thead><tr><th scope="col">Precision</th><th scope="col" class="r">Weights</th><th scope="col" class="r">KV pool</th><th scope="col">Verdict</th></tr></thead><tbody id="pl-precision-body"></tbody></table></div>
+      <p class="fine" id="pl-precision-note"></p>
+    </div>
+    <div class="panel">
+      <div class="field-line"><label for="pl-ctx-steps">Context envelope detail</label><output id="pl-ctx-out" for="pl-ctx-steps" class="num">7</output></div>
+      <input type="range" id="pl-ctx-steps" min="3" max="12" step="1" value="7">
+      <h3 class="small-title">KV capacity envelope</h3>
+      <div id="pl-envelope" class="chart-box"></div>
+      <p class="fine" id="pl-envelope-note"></p>
+    </div>
+    <div class="panel">
+      <div class="field-line"><label for="pl-sens-param">Sensitivity parameter</label></div>
+      <select id="pl-sens-param">
+        <option value="concurrentSeqs">Concurrent sequences</option>
+        <option value="promptTokens">Prompt tokens</option>
+        <option value="outputTokens">Output tokens</option>
+        <option value="gpuMemoryUtilization">GPU memory utilization</option>
+        <option value="maxNumBatchedTokens">Max batched tokens</option>
+      </select>
+      <h3 class="small-title">Config sensitivity</h3>
+      <div id="pl-sensitivity" class="chart-box"></div>
+      <p class="fine" id="pl-sensitivity-note"></p>
+    </div>
+  </div>
+  <div class="panel">
+    <h3 class="small-title">Decode throughput versus concurrency</h3>
+    <div id="pl-throughput" class="chart-box"></div>
+    <p class="fine" id="pl-throughput-note"></p>
+  </div>
+</section>
+
 <section class="router wrap" id="router" aria-labelledby="rt-title">
   <div class="section-head">
     <h2 id="rt-title">Route a workload across pools</h2>
@@ -209,7 +257,7 @@
   <div class="panel">
     <h3 class="panel-title">Cluster pools</h3>
     <div id="r-pools" class="table-scroll" tabindex="0" role="region" aria-label="Cluster pool editor"></div>
-    <p class="fine">Rates default to Nebius list prices read on 2026-10-25 (H100 $4.50, H200 $5.40, L40S from $1.55 per GPU hour). Nebius does not list A100, so that rate is yours to enter. Check current prices before budgeting.</p>
+    <p class="fine">Rates are illustrative editable inputs. They do not represent a current vendor quote or measured workload cost.</p>
   </div>
 
   <div class="panel">
@@ -270,7 +318,7 @@
     <div class="tabs" role="tablist" aria-label="Export format" id="ex-tabs">
       <button type="button" role="tab" id="tab-compose" aria-controls="ex-panel" aria-selected="true" tabindex="0" data-tab="compose">docker-compose.yml</button>
       <button type="button" role="tab" id="tab-serve" aria-controls="ex-panel" aria-selected="false" tabindex="-1" data-tab="serve">serve.sh</button>
-      <button type="button" role="tab" id="tab-trtllm" aria-controls="ex-panel" aria-selected="false" tabindex="-1" data-tab="trtllm">TensorRT-LLM</button>
+      <button type="button" role="tab" id="tab-trtllm" aria-controls="ex-panel" aria-selected="false" tabindex="-1" data-tab="trtllm">TensorRT serving</button>
       <button type="button" role="tab" id="tab-router" aria-controls="ex-panel" aria-selected="false" tabindex="-1" data-tab="router">router-policy.json</button>
     </div>
     <div id="ex-panel" role="tabpanel" aria-labelledby="tab-compose" class="code-panel">
@@ -288,16 +336,16 @@
 <section class="probe wrap" id="probe" aria-labelledby="pr-title">
   <div class="section-head">
     <h2 id="pr-title">Endpoint probe</h2>
-    <p>Optional. Point InferGrid at a Nebius AI Studio key or a local vLLM server and compare a streamed completion with the roofline for the scenario above. Offline replay needs nothing.</p>
+    <p>Optional. Point InferGrid at your own compatible endpoint or a local serving engine server and compare a streamed completion with the roofline for the scenario above. Offline replay needs nothing.</p>
   </div>
   <div class="panel">
-    <form id="probe-form" class="probe-form" autocomplete="off" onsubmit="return false">
+    <form id="probe-form" class="probe-form" autocomplete="off">
       <div class="field wide">
         <label for="pr-url">Base URL</label>
-        <input type="url" id="pr-url" list="pr-urls" value="https://api.studio.nebius.ai/v1" spellcheck="false">
+        <input type="url" id="pr-url" list="pr-urls" value="http://localhost:8000/v1" spellcheck="false">
         <datalist id="pr-urls">
-          <option value="https://api.studio.nebius.ai/v1"></option>
-          <option value="https://api.tokenfactory.nebius.com/v1"></option>
+          
+          
           <option value="http://localhost:8000/v1"></option>
         </datalist>
       </div>
@@ -327,14 +375,14 @@
     </form>
     <p id="pr-status" class="fine" role="status" aria-live="polite"></p>
     <div id="pr-result" class="table-scroll" aria-live="polite"></div>
-    <p class="fine">Browsers call the endpoint directly, so it must allow cross origin requests. Nebius answered a keyless preflight from another origin with an open allow-origin header on 2026-10-25, and vLLM allows all origins by default. Some browsers block plain http endpoints from an https page.</p>
+    <p class="fine">The endpoint must allow cross origin requests. The default points to your local server. Offline replay uses synthetic events and never contacts a server.</p>
   </div>
 </section>
 
 <section class="method wrap" id="method" aria-labelledby="mt-title">
   <div class="section-head">
     <h2 id="mt-title">How the numbers are made</h2>
-    <p>Everything on this page is an analytical model. Nothing here was measured on a cluster, and no benchmark result is claimed. The model uses published datasheet bandwidth and FLOPS, published model configs, and a few labelled assumptions.</p>
+    <p>Everything on this page is an analytical model. Nothing here was measured on a cluster, and no benchmark result is claimed. The model uses published datasheet bandwidth and FLOPS, reference architecture fixtures, and a few labelled assumptions.</p>
   </div>
 
   <div class="method-grid">
@@ -346,7 +394,7 @@ weights = non-embedding params x bytes + embeddings x 2
 budget = HBM x gpu-memory-utilization
 KV pool = budget - weights/(TP x PP) - activations - runtime
 sequences = floor(pool blocks / blocks per sequence)</code></pre>
-      <p>Embeddings and the output head stay at 16 bit when the rest is quantized. Blocks are 16 tokens, as in vLLM. Parameter counts are derived from layers, hidden size, heads and FFN width, then checked against the published totals in the test suite.</p>
+      <p>Embeddings and the output head stay at 16 bit when the rest is quantized. Blocks are 16 tokens, as in serving engine. Parameter counts are derived from layers, hidden size, heads and FFN width, then checked against nominal fixture targets in the test suite.</p>
     </article>
     <article class="panel">
       <h3 class="panel-title">Latency</h3>
@@ -362,20 +410,21 @@ all-reduce = latency + 2 (TP - 1) / TP x bytes / link</code></pre>
   <div class="panel">
     <h3 class="panel-title">GPU specifications</h3>
     <div id="m-hw" class="table-scroll" tabindex="0" role="region" aria-label="GPU specifications"></div>
-    <p class="fine">Throughput is dense Tensor Core throughput. The H100 and H200 pages print only the figures with structured sparsity (1,979 TFLOPS FP16 and 3,958 TFLOPS FP8), so the engine uses half of those. Sources are the NVIDIA datacenter pages for <a href="https://www.nvidia.com/en-us/data-center/h100/">H100</a>, <a href="https://www.nvidia.com/en-us/data-center/h200/">H200</a>, <a href="https://www.nvidia.com/en-us/data-center/l40s/">L40S</a> and <a href="https://www.nvidia.com/en-us/data-center/a100/">A100</a>.</p>
+    <p class="fine">The table contains fixed reference specifications. Dense throughput is used in the model; hourly prices and efficiency factors are illustrative inputs. These are analytical predictions, not measured results.</p>
   </div>
 
   <div class="panel">
     <h3 class="panel-title">Model architectures</h3>
     <div id="m-models"></div>
-    <p class="fine">Shapes come from each model's <code>config.json</code> on Hugging Face (ungated mirrors where the original is gated) and, for Nemotron-4-340B, Table 1 of the <a href="https://arxiv.org/abs/2406.11704">technical report</a>.</p>
+    <p class="fine">These are named reference architecture fixtures. Codenames do not identify published checkpoints. The Harbor shape follows Table 1 of the <a href="https://arxiv.org/abs/2406.11704">technical report</a>; the other shapes are deterministic examples with nominal parameter targets.</p>
   </div>
 
   <div class="panel">
     <h3 class="panel-title">What it does not model</h3>
     <ul class="plain-list">
       <li>Mixture of experts routing, speculative decoding, prefix caching and disaggregated prefill.</li>
-      <li>Gemma-2 sliding window layers, which would reduce KV below what is shown.</li>
+      <li>Glaucus-2 sliding window layers, which would reduce KV below what is shown.</li>
+      <li>Pipeline parallel microbatch overlap. Stages are serialized for latency, so a pipeline parallel layout above 1 shows the conservative number.</li>
       <li>Allocator fragmentation, CUDA graph capture sizes beyond a flat estimate, and NCCL topology effects beyond a single latency and bandwidth per link.</li>
       <li>Queueing in the workbench. The router adds a simple per replica prefill queue and a batch snapshot at admission.</li>
       <li>Task quality. The router capability score is a size proxy (log of parameter count, 400B equals 1.0). Replace it with your own eval results.</li>
@@ -388,7 +437,7 @@ all-reduce = latency + 2 (TP - 1) / TP x bytes / link</code></pre>
 
 <footer class="site-footer">
   <div class="wrap foot">
-    <p><strong>InferGrid</strong> is MIT licensed and built by Aariv Patel for the Nebius x NVIDIA Global AI Hackathon.</p>
+    <p><strong>InferGrid</strong> is MIT licensed and built by Aariv Patel for the capacity planning workbench.</p>
     <p><a href="https://github.com/draarivpatel-ui/infergrid">Source on GitHub</a></p>
   </div>
 </footer>

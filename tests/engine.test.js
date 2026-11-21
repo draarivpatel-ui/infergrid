@@ -10,28 +10,28 @@ const GIB = 1073741824;
 
 /* ---------- KV cache and weights, hand computed ---------- */
 
-test('KV bytes per token for Llama-3.1-8B in FP16 is 131072', () => {
-  assert.equal(E.kvBytesPerToken(E.getModel('llama-3.1-8b'), 'fp16'), 2 * 32 * 8 * 128 * 2);
-  assert.equal(E.kvBytesPerToken(E.getModel('llama-3.1-8b'), 'fp16'), 131072);
+test('KV bytes per token for Atlas-8B in FP16 is 131072', () => {
+  assert.equal(E.kvBytesPerToken(E.getModel('atlas-8b'), 'fp16'), 2 * 32 * 8 * 128 * 2);
+  assert.equal(E.kvBytesPerToken(E.getModel('atlas-8b'), 'fp16'), 131072);
 });
 
 test('KV bytes per token for every model matches 2 x L x kv heads x head dim x 2', () => {
   const expected = {
-    'llama-3.1-8b': 131072, 'llama-3.1-70b': 327680, 'llama-3.1-405b-fp8': 516096, 'qwen-2.5-72b': 327680,
-    'deepseek-r1-distill-qwen-32b': 262144, 'mistral-small-24b': 163840, 'gemma-2-27b': 376832, 'nemotron-4-340b': 589824
+    'atlas-8b': 131072, 'boreal-70b': 327680, 'cinder-405b-fp8': 516096, 'dorian-72b': 327680,
+    'ember-32b': 262144, 'fjord-24b': 163840, 'glaucus-27b': 376832, 'harbor-340b': 589824
   };
   Object.keys(expected).forEach((id) => assert.equal(E.kvBytesPerToken(E.getModel(id), 'fp16'), expected[id], id));
 });
 
 test('KV bytes scale with the precision byte width', () => {
-  const m = E.getModel('llama-3.1-70b');
+  const m = E.getModel('boreal-70b');
   assert.equal(E.kvBytesPerToken(m, 'fp8'), 163840);
   assert.equal(E.kvBytesPerToken(m, 'int8'), 163840);
   assert.equal(E.kvBytesPerToken(m, 'int4'), 81920);
 });
 
 test('KV bytes per GPU shard heads across TP and layers across PP', () => {
-  const m = E.getModel('llama-3.1-70b');
+  const m = E.getModel('boreal-70b');
   assert.equal(E.kvBytesPerTokenPerGpu(m, 'fp16', 1, 1), 327680);
   assert.equal(E.kvBytesPerTokenPerGpu(m, 'fp16', 4, 1), 2 * 80 * 2 * 128 * 2);
   assert.equal(E.kvBytesPerTokenPerGpu(m, 'fp16', 8, 1), 2 * 80 * 1 * 128 * 2);
@@ -39,12 +39,12 @@ test('KV bytes per GPU shard heads across TP and layers across PP', () => {
   assert.equal(E.kvBytesPerTokenPerGpu(m, 'fp16', 2, 4), 2 * 20 * 4 * 128 * 2);
 });
 
-test('Gemma-2 keeps two KV heads per GPU at TP 8 because it has 16 KV heads', () => {
-  assert.equal(E.kvBytesPerTokenPerGpu(E.getModel('gemma-2-27b'), 'fp16', 8, 1), 2 * 46 * 2 * 128 * 2);
+test('Glaucus-2 keeps two KV heads per GPU at TP 8 because it has 16 KV heads', () => {
+  assert.equal(E.kvBytesPerTokenPerGpu(E.getModel('glaucus-27b'), 'fp16', 8, 1), 2 * 46 * 2 * 128 * 2);
 });
 
-test('parameter count of Llama-3.1-8B from its architecture is exact', () => {
-  assert.equal(E.getModel('llama-3.1-8b').params, 8030261248);
+test('parameter count of Atlas-8B from its architecture is exact', () => {
+  assert.equal(E.getModel('atlas-8b').params, 8030261248);
 });
 
 test('derived parameter counts match published totals within one percent', () => {
@@ -54,46 +54,46 @@ test('derived parameter counts match published totals within one percent', () =>
   });
 });
 
-test('Nemotron-4 splits into 9.4B embedding and 331.6B non embedding parameters', () => {
-  const m = E.getModel('nemotron-4-340b');
+test('Harbor-4 splits into 9.4B embedding and 331.6B non embedding parameters', () => {
+  const m = E.getModel('harbor-340b');
   near(m.embedParams / 1e9, 9.44, 0.05);
   near(m.nonEmbedParams / 1e9, 331.6, 0.3);
 });
 
 test('weight bytes in FP16 are two bytes per parameter', () => {
-  const m = E.getModel('llama-3.1-8b');
+  const m = E.getModel('atlas-8b');
   assert.equal(E.weightBytes(m, 'fp16'), 16060522496);
 });
 
 test('FP8 weights keep embeddings and the output head at 16 bit', () => {
-  const m = E.getModel('llama-3.1-8b');
+  const m = E.getModel('atlas-8b');
   assert.equal(E.weightBytes(m, 'fp8'), m.nonEmbedParams + m.embedParams * 2);
   assert.equal(E.weightBytes(m, 'fp8'), 9080934400);
 });
 
 test('INT4 AWQ carries group scale overhead above half a byte', () => {
-  const m = E.getModel('llama-3.1-70b');
+  const m = E.getModel('boreal-70b');
   const b = E.weightBytes(m, 'int4');
   assert.ok(b > m.nonEmbedParams * 0.5 + m.embedParams * 2);
   near(b, m.nonEmbedParams * (0.5 + 2.5 / 128) + m.embedParams * 2, 1);
 });
 
-test('Llama-3.1-405B FP8 weighs about 410 GB with 16 bit embeddings', () => {
-  const m = E.getModel('llama-3.1-405b-fp8');
+test('Cinder-405B FP8 weighs about 410 GB with 16 bit embeddings', () => {
+  const m = E.getModel('cinder-405b-fp8');
   near(E.weightBytes(m, 'fp8') / 1e9, 410.0, 1.0);
 });
 
 test('weight read bytes exclude the input embedding table but include the output head', () => {
-  const m = E.getModel('llama-3.1-8b');
+  const m = E.getModel('atlas-8b');
   assert.equal(E.weightReadBytes(m, 'fp16'), m.nonEmbedParams * 2 + m.vocab * m.dModel * 2);
   assert.equal(E.weightReadBytes(m, 'fp16'), 15009849344);
 });
 
 /* ---------- footprint ---------- */
 
-const BASE = { modelId: 'llama-3.1-8b', gpuId: 'h100', tp: 1, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp16', promptTokens: 2048, outputTokens: 256, concurrentSeqs: 32 };
+const BASE = { modelId: 'atlas-8b', gpuId: 'h100', tp: 1, pp: 1, weightPrecision: 'fp16', kvPrecision: 'fp16', promptTokens: 2048, outputTokens: 256, concurrentSeqs: 32 };
 
-test('activation estimate for Llama-3.1-8B at default engine settings is exact', () => {
+test('activation estimate for Atlas-8B at default engine settings is exact', () => {
   const fp = E.computeModelFootprint(BASE);
   assert.equal(fp.bytes.activation, 8192 * (4 * 4096 * 2 + 2 * 14336 * 2) + 256 * 128256 * 8);
   assert.equal(fp.bytes.activation, 1000865792);
@@ -132,7 +132,7 @@ test('an 8B model on one H100 fits 32 sequences', () => {
 });
 
 test('a 70B FP16 model does not fit on a single H100', () => {
-  const fp = E.computeModelFootprint(Object.assign({}, BASE, { modelId: 'llama-3.1-70b' }));
+  const fp = E.computeModelFootprint(Object.assign({}, BASE, { modelId: 'boreal-70b' }));
   assert.equal(fp.verdict, 'oom');
   assert.match(fp.reasons[0], /budget/);
 });
@@ -159,8 +159,8 @@ test('quantizing KV to FP8 doubles the tokens the pool holds', () => {
 });
 
 test('raising TP shrinks weights per GPU and grows the KV pool', () => {
-  const a = E.computeModelFootprint(Object.assign({}, BASE, { modelId: 'llama-3.1-70b', weightPrecision: 'fp8', tp: 2, concurrentSeqs: 1 }));
-  const b = E.computeModelFootprint(Object.assign({}, BASE, { modelId: 'llama-3.1-70b', weightPrecision: 'fp8', tp: 4, concurrentSeqs: 1 }));
+  const a = E.computeModelFootprint(Object.assign({}, BASE, { modelId: 'boreal-70b', weightPrecision: 'fp8', tp: 2, concurrentSeqs: 1 }));
+  const b = E.computeModelFootprint(Object.assign({}, BASE, { modelId: 'boreal-70b', weightPrecision: 'fp8', tp: 4, concurrentSeqs: 1 }));
   assert.ok(b.bytes.weights < a.bytes.weights);
   assert.ok(b.kv.poolTokens > a.kv.poolTokens);
   near(b.bytes.weightsTotal / 4, b.bytes.weights, 1);
@@ -180,22 +180,22 @@ test('invalid tensor parallel size is rejected with a reason', () => {
 });
 
 test('tensor parallel must divide the query heads', () => {
-  const errs = E.validateParallelism(E.getModel('deepseek-r1-distill-qwen-32b'), E.GPUS.h100, 8, 1);
+  const errs = E.validateParallelism(E.getModel('ember-32b'), E.GPUS.h100, 8, 1);
   assert.equal(errs.length, 0);
-  const bad = E.validateParallelism(E.getModel('deepseek-r1-distill-qwen-32b'), E.GPUS.h100, 3, 1);
+  const bad = E.validateParallelism(E.getModel('ember-32b'), E.GPUS.h100, 3, 1);
   assert.ok(bad.some((e) => /divide/.test(e)));
 });
 
 test('prompt plus output beyond the model context is invalid', () => {
-  const fp = E.computeModelFootprint({ modelId: 'gemma-2-27b', gpuId: 'h200', tp: 2, pp: 1, promptTokens: 9000, outputTokens: 1000, concurrentSeqs: 1 });
+  const fp = E.computeModelFootprint({ modelId: 'glaucus-27b', gpuId: 'h200', tp: 2, pp: 1, promptTokens: 9000, outputTokens: 1000, concurrentSeqs: 1 });
   assert.equal(fp.verdict, 'invalid');
   assert.match(fp.errors[0], /exceeds max model length/);
 });
 
 test('the FP8 405B checkpoint rejects FP16 weights', () => {
-  const fp = E.computeModelFootprint({ modelId: 'llama-3.1-405b-fp8', gpuId: 'h200', tp: 8, pp: 1, weightPrecision: 'fp16', promptTokens: 1000, outputTokens: 100 });
+  const fp = E.computeModelFootprint({ modelId: 'cinder-405b-fp8', gpuId: 'h200', tp: 8, pp: 1, weightPrecision: 'fp16', promptTokens: 1000, outputTokens: 100 });
   assert.equal(fp.verdict, 'invalid');
-  const ok = E.computeModelFootprint({ modelId: 'llama-3.1-405b-fp8', gpuId: 'h200', tp: 8, pp: 1, promptTokens: 1000, outputTokens: 100, concurrentSeqs: 4 });
+  const ok = E.computeModelFootprint({ modelId: 'cinder-405b-fp8', gpuId: 'h200', tp: 8, pp: 1, promptTokens: 1000, outputTokens: 100, concurrentSeqs: 4 });
   assert.equal(ok.cfg.weightPrecision, 'fp8');
   assert.equal(ok.verdict, 'fits');
 });
@@ -205,15 +205,15 @@ test('A100 with FP8 weights warns that compute falls back to the FP16 rate', () 
   assert.ok(fp.warnings.some((w) => /FP16 rate/.test(w)));
 });
 
-test('INT8 and INT4 KV caches are flagged as unsupported by vLLM', () => {
+test('INT8 and INT4 KV caches are flagged as unsupported by serving engine', () => {
   const fp = E.computeModelFootprint(Object.assign({}, BASE, { kvPrecision: 'int8' }));
   assert.ok(fp.warnings.some((w) => /no INT8 KV cache dtype/.test(w)));
 });
 
-test('Nemotron-4-340B needs FP8 or more GPUs than eight H100 can hold in BF16', () => {
-  const bf16 = E.computeModelFootprint({ modelId: 'nemotron-4-340b', gpuId: 'h100', tp: 8, pp: 1, promptTokens: 1000, outputTokens: 100, concurrentSeqs: 1 });
+test('Harbor-4-340B needs FP8 or more GPUs than eight H100 can hold in BF16', () => {
+  const bf16 = E.computeModelFootprint({ modelId: 'harbor-340b', gpuId: 'h100', tp: 8, pp: 1, promptTokens: 1000, outputTokens: 100, concurrentSeqs: 1 });
   assert.equal(bf16.verdict, 'oom');
-  const fp8 = E.computeModelFootprint({ modelId: 'nemotron-4-340b', gpuId: 'h100', tp: 8, pp: 1, weightPrecision: 'fp8', promptTokens: 1000, outputTokens: 100, concurrentSeqs: 1 });
+  const fp8 = E.computeModelFootprint({ modelId: 'harbor-340b', gpuId: 'h100', tp: 8, pp: 1, weightPrecision: 'fp8', promptTokens: 1000, outputTokens: 100, concurrentSeqs: 1 });
   assert.equal(fp8.verdict, 'fits');
 });
 
@@ -245,7 +245,7 @@ test('L40S has no NVLink and A100 has no FP8 Tensor Cores', () => {
   assert.equal(E.computeRate(E.GPUS.l40s, 'int4').tflops, 362);
 });
 
-test('single stream decode of Llama-3.1-8B on an H100 matches the hand derived roofline', () => {
+test('single stream decode of Atlas-8B on an H100 matches the hand derived roofline', () => {
   const m = E.computeRooflineMetrics(Object.assign({}, BASE, { concurrentSeqs: 1 }));
   const bytes = 15009849344 + 2176 * 131072;
   const memoryMs = bytes / (3.35e12 * 0.8) * 1000;
@@ -271,7 +271,7 @@ test('decode memory time scales inversely with HBM bandwidth', () => {
 });
 
 test('doubling TP roughly halves weight streaming time for a 70B model', () => {
-  const cfg = { modelId: 'llama-3.1-70b', gpuId: 'h200', pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', concurrentSeqs: 1, promptTokens: 512, outputTokens: 64 };
+  const cfg = { modelId: 'boreal-70b', gpuId: 'h200', pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', concurrentSeqs: 1, promptTokens: 512, outputTokens: 64 };
   const a = E.computeRooflineMetrics(Object.assign({ tp: 2 }, cfg));
   const b = E.computeRooflineMetrics(Object.assign({ tp: 4 }, cfg));
   near(a.decode.memoryMs / b.decode.memoryMs, 2, 0.05);
@@ -286,7 +286,7 @@ test('no all-reduce cost at TP 1 and a positive cost at TP 2', () => {
 });
 
 test('PCIe all-reduce on L40S costs more than NVLink on H100 at the same TP', () => {
-  const cfg = { modelId: 'llama-3.1-8b', tp: 4, pp: 1, weightPrecision: 'fp8', promptTokens: 4000, outputTokens: 100, concurrentSeqs: 1 };
+  const cfg = { modelId: 'atlas-8b', tp: 4, pp: 1, weightPrecision: 'fp8', promptTokens: 4000, outputTokens: 100, concurrentSeqs: 1 };
   const l = E.computeRooflineMetrics(Object.assign({ gpuId: 'l40s' }, cfg));
   const h = E.computeRooflineMetrics(Object.assign({ gpuId: 'h100' }, cfg));
   assert.ok(l.prefill.commMs > 3 * h.prefill.commMs);
@@ -320,7 +320,7 @@ test('roofline curve ridge is peak over bandwidth after efficiency', () => {
 });
 
 test('TTFT grows with burst size and flags layouts that do not fit', () => {
-  const series = E.ttftVsBatch({ modelId: 'llama-3.1-70b', tp: 1, pp: 1, weightPrecision: 'fp16', promptTokens: 1000, outputTokens: 100 }, ['h100', 'l40s'], [1, 2, 4, 8]);
+  const series = E.ttftVsBatch({ modelId: 'boreal-70b', tp: 1, pp: 1, weightPrecision: 'fp16', promptTokens: 1000, outputTokens: 100 }, ['h100', 'l40s'], [1, 2, 4, 8]);
   assert.equal(series.length, 2);
   assert.equal(series[0].points.length, 4);
   for (let i = 1; i < 4; i++) assert.ok(series[0].points[i].ttftMs > series[0].points[i - 1].ttftMs);
@@ -341,14 +341,14 @@ test('chunked prefill adds a weight pass when the batch exceeds max batched toke
 
 /* ---------- router ---------- */
 
-const POOL_SMALL = { id: 'small', label: 'Small', modelId: 'llama-3.1-8b', gpuId: 'l40s', gpus: 2, tp: 1, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', maxModelLen: 16384, costPerGpuHour: 1.55 };
-const POOL_LARGE = { id: 'large', label: 'Large', modelId: 'llama-3.1-70b', gpuId: 'h200', gpus: 4, tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', maxModelLen: 32768, costPerGpuHour: 5.4 };
+const POOL_SMALL = { id: 'small', label: 'Small', modelId: 'atlas-8b', gpuId: 'l40s', gpus: 2, tp: 1, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', maxModelLen: 16384, costPerGpuHour: 1.55 };
+const POOL_LARGE = { id: 'large', label: 'Large', modelId: 'boreal-70b', gpuId: 'h200', gpus: 4, tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', maxModelLen: 32768, costPerGpuHour: 5.4 };
 function req(id, extra) {
   return Object.assign({ id: id, inputTokens: 500, outputTokens: 100, complexity: 0.2, sloTtftMs: 5000, sloItlMs: 100, arrivalMs: 0 }, extra || {});
 }
 
 test('capability proxy is the log of parameters scaled so 400B is 1.0', () => {
-  near(E.capabilityProxy(E.getModel('llama-3.1-70b')), Math.log2(70.55) / Math.log2(400), 0.001);
+  near(E.capabilityProxy(E.getModel('boreal-70b')), Math.log2(70.55) / Math.log2(400), 0.001);
   assert.equal(E.capabilityProxy({ params: 4e11 }), 1);
   assert.equal(E.capabilityProxy({ params: 1e12 }), 1);
 });
@@ -453,7 +453,7 @@ test('summary cost per million tokens is total cost over total tokens', () => {
 });
 
 test('a pool that cannot hold its weights is reported unusable and skipped', () => {
-  const broken = { id: 'broken', label: 'Broken', modelId: 'llama-3.1-70b', gpuId: 'l40s', gpus: 1, tp: 1, pp: 1, weightPrecision: 'fp16' };
+  const broken = { id: 'broken', label: 'Broken', modelId: 'boreal-70b', gpuId: 'l40s', gpus: 1, tp: 1, pp: 1, weightPrecision: 'fp16' };
   const r = E.routeWorkloadBatch([req('r1')], [broken, POOL_SMALL]);
   assert.equal(r.pools[0].usable, false);
   assert.equal(r.decisions[0].poolId, 'small');
@@ -513,9 +513,9 @@ test('there are exactly four presets with unique ids and valid scenarios', () =>
 
 /* ---------- exporter ---------- */
 
-const EXPORT_POOL = { id: 'chat', label: 'Chat', modelId: 'llama-3.1-70b', gpuId: 'h100', gpus: 8, tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 16384 };
+const EXPORT_POOL = { id: 'chat', label: 'Chat', modelId: 'boreal-70b', gpuId: 'h100', gpus: 8, tp: 4, pp: 1, weightPrecision: 'fp8', kvPrecision: 'fp8', gpuMemoryUtilization: 0.9, maxNumSeqs: 128, maxNumBatchedTokens: 8192, maxModelLen: 16384 };
 
-test('vLLM arguments carry the engine derived flags', () => {
+test('serving engine arguments carry the engine derived flags', () => {
   const a = E.vllmArgs(EXPORT_POOL);
   const flat = a.args.map((p) => p.join(' '));
   assert.ok(flat.includes('--tensor-parallel-size 4'));
@@ -525,7 +525,7 @@ test('vLLM arguments carry the engine derived flags', () => {
   assert.ok(flat.includes('--max-num-batched-tokens 8192'));
   assert.ok(flat.includes('--quantization fp8'));
   assert.ok(flat.includes('--kv-cache-dtype fp8'));
-  assert.equal(a.repo, 'meta-llama/Llama-3.1-70B-Instruct');
+  assert.equal(a.repo, 'your-org/your-checkpoint');
 });
 
 test('compose output pins each replica to its own GPUs and ports', () => {
@@ -537,7 +537,7 @@ test('compose output pins each replica to its own GPUs and ports', () => {
   assert.equal(m.services[1].port, 8001);
   assert.match(m.composeYaml, /device_ids: \["0", "1", "2", "3"\]/);
   assert.match(m.composeYaml, /"--tensor-parallel-size", "4"/);
-  assert.match(m.composeYaml, /image: vllm\/vllm-openai:latest/);
+  assert.match(m.composeYaml, /image: "your-runtime-image:replace-tag"/);
   assert.match(m.composeYaml, /HUGGING_FACE_HUB_TOKEN=\$\{HF_TOKEN\}/);
 });
 
@@ -550,37 +550,37 @@ test('compose YAML is indented in whole steps of two spaces', () => {
 
 test('serve script launches one pinned vllm process per replica', () => {
   const m = E.exportClusterManifest([EXPORT_POOL]);
-  assert.match(m.serveScript, /CUDA_VISIBLE_DEVICES=0,1,2,3 vllm serve meta-llama\/Llama-3.1-70B-Instruct/);
+  assert.match(m.serveScript, /CUDA_VISIBLE_DEVICES=0,1,2,3 vllm serve your-org\/your-checkpoint/);
   assert.match(m.serveScript, /CUDA_VISIBLE_DEVICES=4,5,6,7 vllm serve/);
   assert.match(m.serveScript, /--port 8001 &/);
   assert.match(m.serveScript, /^#!\/usr\/bin\/env bash/);
 });
 
 test('the native FP8 405B checkpoint gets no quantization flag', () => {
-  const pool = { id: 'big', label: 'Big', modelId: 'llama-3.1-405b-fp8', gpuId: 'h200', gpus: 8, tp: 8, pp: 1, kvPrecision: 'fp8', maxModelLen: 32768 };
+  const pool = { id: 'big', label: 'Big', modelId: 'cinder-405b-fp8', gpuId: 'h200', gpus: 8, tp: 8, pp: 1, kvPrecision: 'fp8', maxModelLen: 32768 };
   const a = E.vllmArgs(pool);
   assert.ok(!a.args.some((p) => p[0] === '--quantization'));
-  assert.equal(a.repo, 'RedHatAI/Meta-Llama-3.1-405B-Instruct-FP8');
+  assert.equal(a.repo, 'your-org/your-checkpoint');
 });
 
 test('INT4 weights use an AWQ checkpoint and the awq flag', () => {
   const a = E.vllmArgs(Object.assign({}, EXPORT_POOL, { weightPrecision: 'int4', kvPrecision: 'fp16' }));
   assert.ok(a.args.some((p) => p[0] === '--quantization' && p[1] === 'awq'));
-  assert.equal(a.repo, 'hugging-quants/Meta-Llama-3.1-70B-Instruct-AWQ-INT4');
+  assert.equal(a.repo, 'your-org/your-checkpoint');
   assert.ok(!a.args.some((p) => p[0] === '--kv-cache-dtype'));
 });
 
 test('INT8 weights emit no flag but warn about compressed-tensors', () => {
   const a = E.vllmArgs(Object.assign({}, EXPORT_POOL, { weightPrecision: 'int8' }));
   assert.ok(!a.args.some((p) => p[0] === '--quantization'));
-  assert.equal(a.repo, 'RedHatAI/Meta-Llama-3.1-70B-Instruct-quantized.w8a8');
+  assert.equal(a.repo, 'your-org/your-checkpoint');
   assert.ok(a.warnings.some((w) => /compressed-tensors/.test(w)));
 });
 
 test('an INT8 KV cache is dropped from the command with a warning', () => {
   const a = E.vllmArgs(Object.assign({}, EXPORT_POOL, { kvPrecision: 'int8' }));
   assert.ok(!a.args.some((p) => p[0] === '--kv-cache-dtype'));
-  assert.ok(a.warnings.some((w) => /no vLLM flag/.test(w)));
+  assert.ok(a.warnings.some((w) => /no serving engine flag/.test(w)));
 });
 
 test('pipeline parallel size appears only when above one', () => {
@@ -590,13 +590,13 @@ test('pipeline parallel size appears only when above one', () => {
   assert.ok(two.args.some((p) => p[0] === '--pipeline-parallel-size' && p[1] === 2));
 });
 
-test('gated models and NeMo checkpoints produce warnings', () => {
-  const m = E.exportClusterManifest([EXPORT_POOL, { id: 'nemo', label: 'Nemo', modelId: 'nemotron-4-340b', gpuId: 'h200', gpus: 8, tp: 8, pp: 1, weightPrecision: 'fp8', maxModelLen: 4096 }]);
+test('gated reference shapes and runtime compatibility produce warnings', () => {
+  const m = E.exportClusterManifest([EXPORT_POOL, { id: 'harbor', label: 'Harbor', modelId: 'harbor-340b', gpuId: 'h200', gpus: 8, tp: 8, pp: 1, weightPrecision: 'fp8', maxModelLen: 4096 }]);
   assert.ok(m.warnings.some((w) => /gated/.test(w)));
-  assert.ok(m.warnings.some((w) => /NeMo checkpoint/.test(w)));
+  assert.ok(m.warnings.some((w) => /squared ReLU/.test(w) && /verify runtime support/.test(w)));
 });
 
-test('TensorRT-LLM script uses the documented flag names and a KV fraction below one', () => {
+test('TensorRT serving script uses the documented flag names and a KV fraction below one', () => {
   const m = E.exportClusterManifest([EXPORT_POOL]);
   assert.match(m.trtllmScript, /--tp_size 4 --pp_size 1 --max_batch_size 128 --max_num_tokens 8192/);
   assert.match(m.trtllmScript, /free_gpu_memory_fraction: 0\.\d\d/);
@@ -672,15 +672,15 @@ test('probeEndpoint measures time to first chunk and sends the key only as a hea
     { gap: 10, text: sse({ choices: [{ delta: { content: 'c' } }] }) },
     { gap: 0, text: sse({ choices: [], usage: { prompt_tokens: 77, completion_tokens: 3 } }) + 'data: [DONE]\n\n' }
   ], log);
-  const r = await E.probeEndpoint({ baseUrl: 'https://api.example.test/v1/', apiKey: 'sk-secret', model: 'm1', fetchImpl: f.impl, now: f.now });
+  const r = await E.probeEndpoint({ baseUrl: 'https://api.example.test/v1/', apiKey: 'fixture-key', model: 'm1', fetchImpl: f.impl, now: f.now });
   assert.equal(r.ok, true);
   assert.equal(r.ttftMs, 120);
   assert.equal(r.itlMs, 10);
   assert.equal(r.promptTokens, 77);
   assert.equal(log[0].url, 'https://api.example.test/v1/chat/completions');
-  assert.equal(log[0].init.headers.Authorization, 'Bearer sk-secret');
-  assert.ok(!log[0].url.includes('sk-secret'));
-  assert.ok(!log[0].init.body.includes('sk-secret'));
+  assert.equal(log[0].init.headers.Authorization, 'Bearer fixture-key');
+  assert.ok(!log[0].url.includes('fixture-key'));
+  assert.ok(!log[0].init.body.includes('fixture-key'));
   assert.equal(JSON.parse(log[0].init.body).stream, true);
 });
 
@@ -727,9 +727,9 @@ test('compareProbeToRoofline returns measured over predicted ratios', () => {
   near(c.itlRatio, 1.5, 1e-9);
 });
 
-test('the Nebius endpoint is the default probe target documented in the page', () => {
+test('the local endpoint is the default probe target documented in the page', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
-  assert.ok(html.includes('https://api.studio.nebius.ai/v1'));
+  assert.ok(html.includes('http://localhost:8000/v1'));
 });
 
 /* ---------- gap closers found by mutation testing ---------- */
@@ -741,7 +741,7 @@ test('FP8 KV on A100 warns but the same setting on H100 does not', () => {
   assert.ok(!h.warnings.some((w) => /A100/.test(w)));
 });
 
-test('INT4 KV warns and FP8 or FP16 KV do not warn about vLLM dtypes', () => {
+test('INT4 KV warns and FP8 or FP16 KV do not warn about serving engine dtypes', () => {
   const i4 = E.computeModelFootprint(Object.assign({}, BASE, { kvPrecision: 'int4' }));
   assert.ok(i4.warnings.some((w) => /no INT4-AWQ KV cache dtype/.test(w)));
   ['fp16', 'fp8'].forEach((k) => {
@@ -758,9 +758,9 @@ test('tensor parallel above the KV head count must be a multiple of it', () => {
 });
 
 test('pipeline parallel size must be one, two or four', () => {
-  const errs = E.validateParallelism(E.getModel('llama-3.1-8b'), E.GPUS.h100, 1, 3);
+  const errs = E.validateParallelism(E.getModel('atlas-8b'), E.GPUS.h100, 1, 3);
   assert.ok(errs.some((e) => /Pipeline parallel size must be 1, 2 or 4/.test(e)));
-  assert.equal(E.validateParallelism(E.getModel('llama-3.1-8b'), E.GPUS.h100, 1, 4).length, 0);
+  assert.equal(E.validateParallelism(E.getModel('atlas-8b'), E.GPUS.h100, 1, 4).length, 0);
 });
 
 test('ttftVsBatch marks fitting, out of memory and invalid layouts', () => {
@@ -794,7 +794,7 @@ test('all-reduce time follows the ring formula exactly', () => {
 });
 
 test('pipeline hops cost nothing at PP 1 and scale with the stage count', () => {
-  const cfg = Object.assign({}, BASE, { modelId: 'llama-3.1-70b', weightPrecision: 'fp8', tp: 2 });
+  const cfg = Object.assign({}, BASE, { modelId: 'boreal-70b', weightPrecision: 'fp8', tp: 2 });
   const one = E.computeRooflineMetrics(Object.assign({}, cfg, { pp: 1 }));
   const two = E.computeRooflineMetrics(Object.assign({}, cfg, { pp: 2 }));
   const four = E.computeRooflineMetrics(Object.assign({}, cfg, { pp: 4 }));
@@ -835,15 +835,15 @@ test('workload ids count up from one', () => {
   assert.deepEqual(w.map((x) => x.id), ['saas-burst-1', 'saas-burst-2', 'saas-burst-3']);
 });
 
-test('only the Meta and Google repos are marked gated in the exporter', () => {
+test('only the Atlas, Boreal and Glaucus repos are marked gated in the exporter', () => {
   const gated = E.MODELS.filter((m) => m.gated).map((m) => m.id).sort();
-  assert.deepEqual(gated, ['gemma-2-27b', 'llama-3.1-70b', 'llama-3.1-8b']);
-  const qwen = E.exportClusterManifest([{ id: 'q', label: 'Q', modelId: 'qwen-2.5-72b', gpuId: 'h100', gpus: 4, tp: 4, pp: 1, weightPrecision: 'fp8' }]);
-  assert.ok(!qwen.warnings.some((w) => /gated/.test(w)));
-  const nemo = E.exportClusterManifest([{ id: 'n', label: 'N', modelId: 'nemotron-4-340b', gpuId: 'h200', gpus: 8, tp: 8, pp: 1, weightPrecision: 'fp8', maxModelLen: 4096 }]);
+  assert.deepEqual(gated, ['atlas-8b', 'boreal-70b', 'glaucus-27b']);
+  const dorian = E.exportClusterManifest([{ id: 'q', label: 'Q', modelId: 'dorian-72b', gpuId: 'h100', gpus: 4, tp: 4, pp: 1, weightPrecision: 'fp8' }]);
+  assert.ok(!dorian.warnings.some((w) => /gated/.test(w)));
+  const nemo = E.exportClusterManifest([{ id: 'n', label: 'N', modelId: 'harbor-340b', gpuId: 'h200', gpus: 8, tp: 8, pp: 1, weightPrecision: 'fp8', maxModelLen: 4096 }]);
   assert.ok(!nemo.warnings.some((w) => /gated/.test(w)));
-  const gemma = E.vllmArgs({ id: 'g', label: 'G', modelId: 'gemma-2-27b', gpuId: 'h200', gpus: 2, tp: 2, pp: 1, maxModelLen: 8192 });
-  assert.ok(gemma.warnings.some((w) => /sliding window/.test(w)));
+  const glaucus = E.vllmArgs({ id: 'g', label: 'G', modelId: 'glaucus-27b', gpuId: 'h200', gpus: 2, tp: 2, pp: 1, maxModelLen: 8192 });
+  assert.ok(glaucus.warnings.some((w) => /sliding window/.test(w)));
 });
 
 test('the probe asks the server to include usage and decodes byte chunks', async () => {
@@ -880,7 +880,7 @@ test('compareProbeToRoofline reports a failed probe as not ok', () => {
 test('the replay transport answers a model listing', async () => {
   const t = E.createReplayTransport(BASE, 1);
   const ids = await E.listModels({ baseUrl: 'replay://local', fetchImpl: t.fetchImpl });
-  assert.deepEqual(ids, ['meta-llama/Llama-3.1-8B-Instruct']);
+  assert.deepEqual(ids, ['your-org/your-checkpoint']);
 });
 
 test('a stream that never ends or never sends data is cut off instead of hanging', async () => {
