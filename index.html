@@ -38,6 +38,7 @@
     <nav aria-label="Sections">
       <ul class="nav-list">
         <li><a href="#workbench">Workbench</a></li>
+        <li><a href="#serving">Serving lab</a></li>
         <li><a href="#router">Router</a></li>
         <li><a href="#export">Export</a></li>
         <li><a href="#probe">Probe</a></li>
@@ -248,6 +249,75 @@
   </div>
 </section>
 
+<section class="serving wrap" id="serving" aria-labelledby="sv-title">
+  <div class="section-head">
+    <h2 id="sv-title">Serving strategy lab</h2>
+    <p>Five deterministic serving configurations replayed through the same engine on the scenario above. Decode sits in the memory bound regime on every GPU here, so the comparison is really about how many bytes each strategy stops moving.</p>
+  </div>
+
+  <div class="panel">
+    <h3 class="panel-title">Strategy comparator</h3>
+    <p class="fine">Time to first token, per token decode cost, replica throughput, the exact KV footprint, the memory headroom left over, and an illustrative cost per million output tokens. Rows marked with * fail engine validation for this model.</p>
+    <div id="sv-strategies" class="table-scroll" tabindex="0" role="region" aria-label="Serving strategy comparison"></div>
+    <p id="sv-strategy-note" class="fine"></p>
+    <details class="advanced">
+      <summary>Why each strategy lands where it does</summary>
+      <ul id="sv-why" class="notes"></ul>
+    </details>
+  </div>
+
+  <div class="panel">
+    <h3 class="panel-title">Throughput versus inter token latency</h3>
+    <p class="fine">The decode step replayed at every batch size from 1 to 64 on the current GPU and precision. The dashed line is the 50 ms per token interactive ceiling; the red marker is the first batch the KV pool can no longer hold. Hover or drag the inspect control to read any point.</p>
+    <div id="sv-pareto" class="chart-box"></div>
+    <div class="field inspect">
+      <div class="field-line"><label for="f-sv-inspect">Inspect batch size</label><output id="o-sv-inspect" for="f-sv-inspect" class="num"></output></div>
+      <input type="range" id="f-sv-inspect" min="0" max="63" step="1" value="7">
+    </div>
+    <div id="sv-pareto-readout" class="table-scroll" aria-live="polite"></div>
+    <p id="sv-pareto-note" class="fine"></p>
+  </div>
+
+  <div class="panel">
+    <h3 class="panel-title">Capacity audit export</h3>
+    <p class="fine">A deterministic brief of the comparison above in JSON, CSV or Markdown. The SHA-256 digest is unkeyed. It proves the file was not edited after export and is not a signature. Paste any JSON brief below to recompute and check its digest.</p>
+    <div class="tabs" role="tablist" aria-label="Audit format" id="sv-tabs">
+      <button type="button" role="tab" id="sv-tab-json" aria-controls="sv-panel" aria-selected="true" tabindex="0" data-tab="json">audit.json</button>
+      <button type="button" role="tab" id="sv-tab-csv" aria-controls="sv-panel" aria-selected="false" tabindex="-1" data-tab="csv">audit.csv</button>
+      <button type="button" role="tab" id="sv-tab-md" aria-controls="sv-panel" aria-selected="false" tabindex="-1" data-tab="md">audit.md</button>
+    </div>
+    <div id="sv-panel" role="tabpanel" aria-labelledby="sv-tab-json" class="code-panel">
+      <div class="code-actions">
+        <button type="button" class="btn btn-primary btn-small" id="sv-copy">Copy</button>
+        <button type="button" class="btn btn-quiet btn-small" id="sv-download">Download</button>
+        <button type="button" class="btn btn-quiet btn-small" id="sv-copy-link">Copy scenario link</button>
+        <span id="sv-status" class="fine" role="status" aria-live="polite"></span>
+      </div>
+      <pre class="code" tabindex="0" aria-label="Generated audit brief"><code id="sv-code"></code></pre>
+    </div>
+    <p class="fine">Digest <code id="sv-digest" class="digest-line"></code></p>
+    <div class="field wide">
+      <label for="sv-verify-text">Verify a JSON brief</label>
+      <textarea id="sv-verify-text" class="verify-area" rows="5" spellcheck="false" placeholder="Paste an exported audit.json here"></textarea>
+    </div>
+    <div class="field-row">
+      <button type="button" class="btn btn-quiet btn-small" id="sv-verify-btn">Check the digest</button>
+      <button type="button" class="btn btn-quiet btn-small" id="sv-verify-current">Check the current brief</button>
+    </div>
+    <p id="sv-verify-result" class="fine" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="panel">
+    <h3 class="panel-title">In page self tests</h3>
+    <p class="fine">The same checks the Node suite runs. SHA-256 known answer vectors, KV cache scaling, VRAM conservation, quantization byte order, the roofline bound, CSV escaping, tamper detection and bookmark roundtrip. All arithmetic runs in this tab.</p>
+    <div class="field-row">
+      <button type="button" class="btn btn-primary btn-small" id="sv-run-tests">Run self tests</button>
+    </div>
+    <p id="sv-test-summary" class="fine" role="status" aria-live="polite"></p>
+    <div id="sv-test-list"></div>
+  </div>
+</section>
+
 <section class="router wrap" id="router" aria-labelledby="rt-title">
   <div class="section-head">
     <h2 id="rt-title">Route a workload across pools</h2>
@@ -422,11 +492,12 @@ all-reduce = latency + 2 (TP - 1) / TP x bytes / link</code></pre>
   <div class="panel">
     <h3 class="panel-title">What it does not model</h3>
     <ul class="plain-list">
-      <li>Mixture of experts routing, speculative decoding, prefix caching and disaggregated prefill.</li>
+      <li>Mixture of experts routing, prefix caching and disaggregated prefill. The serving lab prices speculative decoding only as a fixed acceptance estimate, and continuous batching as the resident batch the KV pool admits; neither is a measured scheduler trace.</li>
       <li>Glaucus-2 sliding window layers, which would reduce KV below what is shown.</li>
       <li>Pipeline parallel microbatch overlap. Stages are serialized for latency, so a pipeline parallel layout above 1 shows the conservative number.</li>
       <li>Allocator fragmentation, CUDA graph capture sizes beyond a flat estimate, and NCCL topology effects beyond a single latency and bandwidth per link.</li>
-      <li>Queueing in the workbench. The router adds a simple per replica prefill queue and a batch snapshot at admission.</li>
+      <li>Queueing in the workbench. The router adds a simple per replica prefill queue and a batch snapshot at admission. Admission delay before a continuous batch is not modelled in the serving lab either.</li>
+      <li>Audit digests are unkeyed SHA-256 for tamper evidence only. Hourly rates are illustrative inputs; per token cost is the rate divided by analytical throughput, never a provider quote.</li>
       <li>Task quality. The router capability score is a size proxy (log of parameter count, 400B equals 1.0). Replace it with your own eval results.</li>
     </ul>
   </div>
@@ -443,6 +514,7 @@ all-reduce = latency + 2 (TP - 1) / TP x bytes / link</code></pre>
 </footer>
 
 <script src="js/engine.js"></script>
+<script src="js/serving-lab.js"></script>
 <script src="js/render.js"></script>
 <script src="js/app.js"></script>
 </body>

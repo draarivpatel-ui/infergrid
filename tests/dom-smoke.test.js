@@ -164,10 +164,10 @@ test('result regions announce changes with aria-live', () => {
 });
 
 test('export tabs follow the tab pattern', () => {
-  assert.match(html, /role="tablist"/);
-  assert.equal((html.match(/role="tab"/g) || []).length, 4);
-  assert.match(html, /role="tabpanel"/);
-  assert.equal((html.match(/aria-selected="true"/g) || []).length, 1);
+  assert.equal((html.match(/role="tablist"/g) || []).length, 2);
+  assert.equal((html.match(/role="tab"/g) || []).length, 7);
+  assert.equal((html.match(/role="tabpanel"/g) || []).length, 2);
+  assert.equal((html.match(/aria-selected="true"/g) || []).length, 2, 'one selected tab per tablist');
 });
 
 test('decorative SVG in the page is hidden from assistive technology', () => {

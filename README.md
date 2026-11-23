@@ -8,8 +8,18 @@ A deterministic GPU memory and serving-capacity workbench. Architecture codename
 - Inspect analytical prefill and decode estimates from memory bandwidth, compute throughput and communication assumptions.
 - Route seeded synthetic requests across configured pools and compare the policies on the same workload.
 - Sweep hardware layouts, weight precision, context length, configuration and concurrency.
+- Compare five serving strategies on one scenario, including weight only INT8, INT4 with FP8 KV, speculative decoding, and continuous batching with paged KV.
+- Plot throughput against inter token latency for batches 1 to 64, with the memory wall and the 50 ms interactive ceiling marked.
 - Inspect an optional compatible endpoint or synthetic offline stream replay.
 - Generate configuration examples with explicit checkpoint and container placeholders.
+
+## Serving audit, bookmarks and self tests
+
+The serving lab exports one deterministic capacity brief as JSON, CSV or Markdown. The brief carries an unkeyed SHA-256 digest over its canonical payload for tamper detection; it is not a signature. Any exported JSON can be pasted back into the page to recompute and compare the digest. CSV cells are escaped against formula injection and stripped of line breaks.
+
+A strict `#ig=` URL hash encodes the normalized scenario so a configuration can be bookmarked or shared. Fields outside the whitelist or outside allowed ranges are rejected or clamped on decode.
+
+The Run self tests panel executes the same invariants the Node suite covers, including SHA-256 known answer vectors, KV scaling linearity, VRAM conservation, quantization byte order, the roofline bound, CSV escaping, tamper detection and the batch sweep monotonicity.
 
 ## Math and planner outputs
 
@@ -38,6 +48,7 @@ The classic-script workbench can open from `index.html`. Fonts are self hosted a
 ## Files
 
 - `js/engine.js` contains memory, roofline, routing, export, probe and planner functions.
+- `js/serving-lab.js` contains the strategy comparator, batch sweep, digest briefs, bookmark codec and self tests.
 - `js/render.js` produces the same tables and SVGs the controller uses.
 - `js/app.js`, `index.html` and `styles.css` contain the interactive workbench.
 - `tests/` covers math, mounted output, sweeps, exact labels, placeholder handling and content.

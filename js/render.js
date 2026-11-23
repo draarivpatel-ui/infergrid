@@ -4,9 +4,9 @@
  * Colors live in styles.css (classes read CSS custom properties), never here.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
-  else root.InferGridRender = factory(root.InferGridEngine);
-}(typeof self !== 'undefined' ? self : this, function (E) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'), require('./serving-lab.js'));
+  else root.InferGridRender = factory(root.InferGridEngine, root.InferGridServingLab);
+}(typeof self !== 'undefined' ? self : this, function (E, SL) {
   'use strict';
 
   const GIB = E.GIB;
@@ -607,6 +607,215 @@
       ' fitting sampled batches. Batches that exceed memory are excluded.';
   }
 
+  /* ---------- serving lab: strategy comparator ---------- */
+
+  function boundBadge(boundBy, intensityValue, ridge) {
+    if (!isFinite(intensityValue) || !isFinite(ridge)) return '<span class="sl-badge sl-badge-na">n/a</span>';
+    const cls = boundBy === 'memory' ? 'mem' : 'compute';
+    const side = intensityValue < ridge ? 'below ridge' : 'above ridge';
+    return '<span class="sl-badge sl-badge-' + cls + '">' + esc(boundBy) + ' bound</span><span class="muted"> ' + esc(side) + '</span>';
+  }
+
+  function renderStrategyTable(cmp) {
+    let out = '<table class="data compact"><caption class="sr-only">Five deterministic serving strategies replayed on the current scenario</caption><thead><tr>' +
+      '<th scope="col">Strategy</th><th scope="col">W/KV</th><th scope="col" class="r">Batch</th><th scope="col">Verdict</th>' +
+      '<th scope="col" class="r">TTFT</th><th scope="col" class="r">TPOT</th><th scope="col" class="r">Tok/s</th>' +
+      '<th scope="col" class="r">FLOP/B</th><th scope="col">Regime</th>' +
+      '<th scope="col" class="r">KV per GPU</th><th scope="col" class="r">KV replica</th><th scope="col" class="r">Headroom</th><th scope="col" class="r">$/1M out</th></tr></thead><tbody>';
+    cmp.rows.forEach(function (r) {
+      const rowCls = r.feasible ? (r.id === cmp.fastestId || r.id === cmp.cheapestId ? ' class="row-strong"' : '') : ' class="row-nofit"';
+      out += '<tr' + rowCls + '><th scope="row">' + esc(r.short) + (r.notShippable ? ' <span class="muted" title="' + esc(r.errors.join(' ')) + '">*</span>' : '') + '</th>' +
+        '<td class="num">' + esc(r.weightPrecision + '/' + r.kvPrecision) + '</td>' +
+        '<td class="r num">' + r.batch + '</td>' +
+        '<td class="' + (r.verdict === 'fits' ? 'ok-text' : r.verdict === 'tight' ? 'warn-text' : 'bad-text') + '">' + esc(r.verdict) + '</td>' +
+        '<td class="r num">' + msStr(r.ttftMs) + '</td>' +
+        '<td class="r num">' + num(r.tpotMs, 1) + ' ms</td>' +
+        '<td class="r num">' + num(r.tokensPerSec, 0) + '</td>' +
+        '<td class="r num">' + num(r.intensity, 1) + '</td>' +
+        '<td>' + boundBadge(r.boundBy, r.intensity, r.ridge) + '</td>' +
+        '<td class="r num">' + gibStr(r.kvDemandBytes) + '</td>' +
+        '<td class="r num">' + gibStr(r.kvReplicaBytes) + '</td>' +
+        '<td class="r num">' + gibStr(r.headroomBytes) + '</td>' +
+        '<td class="r num">' + (r.costPer1M === null ? 'rate not set' : '$' + num(r.costPer1M, 2)) + '</td></tr>';
+    });
+    out += '</tbody></table>';
+    return out;
+  }
+
+  function renderStrategyNote(cmp) {
+    const g = cmp.gpu;
+    const priceNote = g.listPricePerGpuHour === null || g.listPricePerGpuHour === undefined
+      ? 'No illustrative hourly rate is set for ' + g.short + ', so per token cost cells read "rate not set".'
+      : 'Per token cost uses the illustrative ' + g.short + ' rate of $' + num(g.listPricePerGpuHour, 2) + ' per GPU hour.';
+    return 'Ridge point on ' + esc(g.short) + ' is ' + num(cmp.ridge, 1) + ' FLOP per byte; decode batches here sit at ' +
+      num(cmp.rows[0] ? cmp.rows[0].intensity : 0, 1) + ', deep in the memory bound regime, which is why weight and KV byte reduction dominate the table. ' +
+      priceNote + ' Speculative decoding uses the fixed acceptance estimate shown; continuous batching reports the resident batch the KV pool admits, not a measured scheduler trace.';
+  }
+
+  /* ---------- serving lab: throughput versus inter token latency Pareto ---------- */
+
+  const PX = { W: 620, H: 380, L: 64, R: 26, T: 34, B: 52 };
+
+  function paretoScales(curve, narrow) {
+    PX.W = narrow ? NARROW_W : 620;
+    const itls = curve.points.map(function (p) { return p.itlMs; }).concat([curve.slaMs]);
+    const tpss = curve.points.map(function (p) { return p.tokensPerSec; }).concat([1]);
+    const xLo = Math.min.apply(null, itls) * 0.85;
+    const xHi = Math.max.apply(null, itls.concat([curve.slaMs])) * 1.12;
+    const yLo = Math.max(0.5, Math.min.apply(null, tpss) * 0.85);
+    const yHi = Math.max.apply(null, tpss) * 1.15;
+    const lgX = function (ms) { return Math.log10(Math.max(1e-6, ms)); };
+    const lgY = function (t) { return Math.log10(Math.max(1e-6, t)); };
+    const xMin = lgX(xLo), xMax = lgX(xHi), yMin = lgY(yLo), yMax = lgY(yHi);
+    return {
+      x: function (ms) { return PX.L + (lgX(ms) - xMin) / (xMax - xMin) * (PX.W - PX.L - PX.R); },
+      y: function (t) { return PX.T + (1 - (lgY(t) - yMin) / (yMax - yMin)) * (PX.H - PX.T - PX.B); },
+      xMin: xMin, xMax: xMax, yMin: yMin, yMax: yMax
+    };
+  }
+
+  function logTicks(loLg, hiLg, fmt) {
+    const out = [];
+    for (let e = Math.ceil(loLg); e <= Math.floor(hiLg); e++) out.push({ v: Math.pow(10, e), label: fmt(Math.pow(10, e)) });
+    return out;
+  }
+
+  /* Minor ticks at 2..9 x 10^e within the visible log range, grid only. */
+  function logMinorTicks(loLg, hiLg) {
+    const out = [];
+    for (let e = Math.floor(loLg); e <= Math.ceil(hiLg); e++) {
+      for (let m = 2; m <= 9; m++) {
+        const lg = e + Math.log10(m);
+        if (lg >= loLg && lg <= hiLg) out.push(m * Math.pow(10, e));
+      }
+    }
+    return out;
+  }
+
+  function renderParetoChart(curve, selectedIdx, narrow) {
+    const sc = paretoScales(curve, narrow);
+    const pts = curve.points;
+    const sel = Math.max(0, Math.min(pts.length - 1, selectedIdx || 0));
+    let out = '<svg class="chart chart-pareto" viewBox="0 0 ' + PX.W + ' ' + PX.H + '" role="img" aria-labelledby="px-title px-desc" data-plot="' + [PX.L, PX.T, PX.W, PX.H, sc.xMin, sc.xMax].join(',') + '">';
+    out += '<title id="px-title">Throughput versus inter token latency</title>';
+    out += '<desc id="px-desc">Decode replay at batch sizes 1 to ' + pts.length + '. The dashed red line marks the ' + num(curve.slaMs, 0) + ' ms interactive latency ceiling' +
+      (curve.oomBatch === null ? '; every sampled batch fits memory.' : '; memory runs out at batch ' + curve.oomBatch + '.') + '</desc>';
+    logMinorTicks(sc.yMin, sc.yMax).forEach(function (v) {
+      const y = sc.y(v);
+      out += '<line class="grid-line minor" x1="' + PX.L + '" x2="' + (PX.W - PX.R) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/>';
+    });
+    logMinorTicks(sc.xMin, sc.xMax).forEach(function (v) {
+      const x = sc.x(v);
+      out += '<line class="grid-line minor" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + PX.T + '" y2="' + (PX.H - PX.B) + '"/>';
+    });
+    logTicks(sc.yMin, sc.yMax, function (v) { return num(v, 0); }).forEach(function (t) {
+      const y = sc.y(t.v);
+      out += '<line class="grid-line" x1="' + PX.L + '" x2="' + (PX.W - PX.R) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/><text class="axis-text" x="' + (PX.L - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end">' + esc(t.label) + '</text>';
+    });
+    logTicks(sc.xMin, sc.xMax, function (v) { return v >= 100 ? num(v, 0) : num(v, 1); }).forEach(function (t) {
+      const x = sc.x(t.v);
+      out += '<line class="grid-line" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + PX.T + '" y2="' + (PX.H - PX.B) + '"/><text class="axis-text" x="' + x.toFixed(1) + '" y="' + (PX.H - PX.B + 16) + '" text-anchor="middle">' + esc(t.label) + '</text>';
+    });
+    out += '<text class="axis-text" x="' + ((PX.L + PX.W - PX.R) / 2) + '" y="' + (PX.H - 8) + '" text-anchor="middle">inter token latency, ms per token</text>';
+    out += '<text class="axis-text" x="12" y="' + (PX.T + 4) + '">tok/s</text>';
+
+    // SLA ceiling line.
+    const sx = sc.x(curve.slaMs);
+    out += '<line class="slo-line" x1="' + sx.toFixed(1) + '" x2="' + sx.toFixed(1) + '" y1="' + PX.T + '" y2="' + (PX.H - PX.B) + '"/>';
+    out += '<text class="annot-text" x="' + (sx - 6).toFixed(1) + '" y="' + (PX.T + 12) + '" text-anchor="end">' + num(curve.slaMs, 0) + ' ms SLA</text>';
+
+    // Feasible trace, then a dashed tail into the OOM region.
+    const feas = pts.filter(function (p) { return p.feasible; });
+    const infeas = pts.filter(function (p) { return !p.feasible; });
+    if (feas.length > 1) {
+      const d = feas.map(function (p, i) { return (i ? 'L' : 'M') + sc.x(p.itlMs).toFixed(1) + ' ' + sc.y(p.tokensPerSec).toFixed(1); }).join(' ');
+      out += '<path class="px-line" d="' + d + '"/>';
+    }
+    if (infeas.length && feas.length) {
+      const tail = [feas[feas.length - 1]].concat(infeas);
+      const d = tail.map(function (p, i) { return (i ? 'L' : 'M') + sc.x(p.itlMs).toFixed(1) + ' ' + sc.y(p.tokensPerSec).toFixed(1); }).join(' ');
+      out += '<path class="px-line px-line-oom" d="' + d + '"/>';
+    }
+    pts.forEach(function (p, i) {
+      const x = sc.x(p.itlMs), y = sc.y(p.tokensPerSec);
+      const cls = 'px-dot' + (p.feasible ? '' : ' is-oom') + (i === sel ? ' is-sel' : '');
+      out += '<circle class="' + cls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (i === sel ? 6 : 3.4) + '"><title>' +
+        esc('batch ' + p.batch + ', ' + num(p.itlMs, 1) + ' ms, ' + num(p.tokensPerSec, 0) + ' tok/s' + (p.feasible ? '' : ', out of memory')) + '</title></circle>';
+    });
+    if (curve.oomBatch !== null) {
+      const p = pts.find(function (q) { return q.batch === curve.oomBatch; });
+      if (p) out += '<text class="annot-text" x="' + (sc.x(p.itlMs) + 8).toFixed(1) + '" y="' + (sc.y(p.tokensPerSec) - 10).toFixed(1) + '">OOM at batch ' + p.batch + '</text>';
+    }
+    // Regime badge, top right of the plot.
+    const regimeText = curve.regime + ' bound';
+    const bw = regimeText.length * 7 + 16;
+    out += '<g><rect class="px-badge-bg" x="' + (PX.W - PX.R - bw) + '" y="' + PX.T + '" width="' + bw + '" height="22" rx="4"/>' +
+      '<text class="px-badge-text px-badge-' + esc(curve.regime) + '" x="' + (PX.W - PX.R - bw / 2) + '" y="' + (PX.T + 15) + '" text-anchor="middle">' + esc(regimeText) + '</text></g>';
+    // Selected batch callout.
+    const sp = pts[sel];
+    if (sp) {
+      out += '<line class="cross-line" x1="' + sc.x(sp.itlMs).toFixed(1) + '" x2="' + sc.x(sp.itlMs).toFixed(1) + '" y1="' + PX.T + '" y2="' + (PX.H - PX.B) + '"/>';
+      const side = sc.x(sp.itlMs) > PX.W / 2 ? 'end' : 'start';
+      out += '<text class="cross-text" x="' + (sc.x(sp.itlMs) + (side === 'end' ? -8 : 8)).toFixed(1) + '" y="' + (PX.H - PX.B - 8) + '" text-anchor="' + side + '">batch ' + sp.batch + '</text>';
+    }
+    out += '<rect class="hit" x="' + PX.L + '" y="' + PX.T + '" width="' + (PX.W - PX.L - PX.R) + '" height="' + (PX.H - PX.T - PX.B) + '" fill="none" pointer-events="all"/>';
+    out += '</svg>';
+    return out;
+  }
+
+  /* Map a view x position to the index of the nearest batch point. */
+  function paretoNearestIdx(curve, xView, narrow) {
+    const sc = paretoScales(curve, narrow);
+    const lg = sc.xMin + Math.min(1, Math.max(0, (xView - PX.L) / (PX.W - PX.L - PX.R))) * (sc.xMax - sc.xMin);
+    let best = 0, bestDist = Infinity;
+    curve.points.forEach(function (p, i) {
+      const d = Math.abs(Math.log10(Math.max(1e-6, p.itlMs)) - lg);
+      if (d < bestDist) { bestDist = d; best = i; }
+    });
+    return best;
+  }
+
+  function renderParetoReadout(curve, selectedIdx) {
+    const p = curve.points[Math.max(0, Math.min(curve.points.length - 1, selectedIdx || 0))];
+    if (!p) return '<p>No sampled batch.</p>';
+    let out = '<table class="data compact"><caption class="sr-only">Decode metrics at the selected batch size</caption><thead><tr>' +
+      '<th scope="col">Batch</th><th scope="col" class="r">ITL</th><th scope="col" class="r">Replica tok/s</th><th scope="col">Regime</th><th scope="col">Verdict</th><th scope="col" class="r">Headroom</th><th scope="col">SLA</th></tr></thead><tbody>';
+    out += '<tr><td class="num">' + p.batch + '</td><td class="r num">' + num(p.itlMs, 1) + ' ms</td><td class="r num">' + num(p.tokensPerSec, 0) + '</td>' +
+      '<td>' + esc(p.boundBy) + ' bound</td>' +
+      '<td class="' + (p.verdict === 'fits' ? 'ok-text' : p.verdict === 'tight' ? 'warn-text' : 'bad-text') + '">' + esc(p.verdict) + '</td>' +
+      '<td class="r num">' + num(p.headroomGiB, 1) + ' GiB</td>' +
+      '<td class="' + (p.withinSla ? 'ok-text' : 'bad-text') + '">' + (p.withinSla ? 'within' : 'over') + '</td></tr>';
+    return out + '</tbody></table>';
+  }
+
+  function renderParetoNote(curve) {
+    const wall = curve.oomBatch === null
+      ? 'every batch to ' + curve.points.length + ' fits memory'
+      : 'the KV pool runs out at batch ' + curve.oomBatch;
+    const sla = curve.slaBatch === null
+      ? 'the ' + num(curve.slaMs, 0) + ' ms ceiling is never crossed'
+      : 'batch ' + curve.slaBatch + ' is the first to break the ' + num(curve.slaMs, 0) + ' ms ceiling';
+    return 'Batch sizes 1 to ' + curve.points.length + ' replayed through the decode step: ' + wall + ', and ' + sla +
+      '. Peak ' + num(curve.peakTokensPerSec, 0) + ' tok/s stays ' + curve.regime + ' bound.';
+  }
+
+  /* ---------- serving lab: self test list ---------- */
+
+  function renderSelfTestList(result) {
+    if (!result || !result.checks || !result.checks.length) return '<p>No checks ran.</p>';
+    let out = '<ul class="selftest-list">';
+    result.checks.forEach(function (c) {
+      out += '<li class="selftest-item ' + (c.pass ? 'pass' : 'fail') + '"><span class="selftest-mark ' + (c.pass ? 'pass' : 'fail') + '">' + (c.pass ? 'PASS' : 'FAIL') + '</span>' +
+        '<span class="selftest-name">' + esc(c.name) + '</span>' + (c.detail ? '<span class="muted"> ' + esc(c.detail) + '</span>' : '') + '</li>';
+    });
+    return out + '</ul>';
+  }
+
+  function renderSelfTestSummary(result) {
+    if (!result) return 'Self tests have not run yet.';
+    return result.passed + ' of ' + result.total + ' checks passed' + (result.failed ? '; ' + result.failed + ' failed' : '') + '.';
+  }
+
   /* ---------- method tables ---------- */
 
   function renderHardwareTable() {
@@ -642,6 +851,10 @@
     renderPlannerEnvelope: renderPlannerEnvelope, renderPlannerEnvelopeNote: renderPlannerEnvelopeNote,
     renderPlannerSensitivity: renderPlannerSensitivity, renderPlannerSensitivityNote: renderPlannerSensitivityNote,
     renderPlannerThroughput: renderPlannerThroughput, renderPlannerThroughputNote: renderPlannerThroughputNote,
-    plannerLineChart: plannerLineChart
+    plannerLineChart: plannerLineChart,
+    renderStrategyTable: renderStrategyTable, renderStrategyNote: renderStrategyNote, boundBadge: boundBadge,
+    renderParetoChart: renderParetoChart, paretoNearestIdx: paretoNearestIdx, paretoScales: paretoScales,
+    renderParetoReadout: renderParetoReadout, renderParetoNote: renderParetoNote,
+    renderSelfTestList: renderSelfTestList, renderSelfTestSummary: renderSelfTestSummary
   };
 }));

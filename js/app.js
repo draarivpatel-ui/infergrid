@@ -5,16 +5,16 @@
  * document in node --test.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'), require('./render.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'), require('./render.js'), require('./serving-lab.js'));
   else {
-    root.InferGridApp = factory(root.InferGridEngine, root.InferGridRender);
+    root.InferGridApp = factory(root.InferGridEngine, root.InferGridRender, root.InferGridServingLab);
     if (typeof document !== 'undefined' && document.getElementById) {
       const start = function () { root.InferGridApp.mount(document, root); };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
       else start();
     }
   }
-}(typeof self !== 'undefined' ? self : this, function (E, R) {
+}(typeof self !== 'undefined' ? self : this, function (E, R, SL) {
   'use strict';
 
   const GPU_SERIES = ['h100', 'h200', 'l40s', 'a100'];
@@ -48,6 +48,7 @@
       router: { count: first.workload.count, seed: 20261030, sloTtftMs: first.workload.sloTtftMs, sloItlMs: first.workload.sloItlMs },
       exportTab: 'compose', exportSource: 'cluster', ttftIndex: 3, hoverAi: null,
       planner: { ctxSteps: 7, sensParam: 'concurrentSeqs' },
+      serving: { inspectIdx: 7, auditTab: 'json' },
       last: {}
     };
 
@@ -193,6 +194,135 @@
       renderHero();
       renderExport();
       renderPlanner();
+      recomputeServing();
+      writeHashBookmark();
+    }
+
+    /* ---------- serving lab ---------- */
+
+    const AUDIT_FILES = {
+      json: { name: 'infergrid-capacity-audit.json', type: 'application/json', render: 'json' },
+      csv: { name: 'infergrid-capacity-audit.csv', type: 'text/csv', render: 'csv' },
+      md: { name: 'infergrid-capacity-audit.md', type: 'text/markdown', render: 'md' }
+    };
+
+    /* One digest stamped brief per scenario state, reused by the on page
+     * line, the JSON download and the Markdown footer so they never diverge. */
+    function recomputeServing() {
+      const cfg = scenarioConfig();
+      const cmp = SL.compareStrategies(cfg);
+      const curve = SL.batchParetoCurve(cfg, { slaMs: SL.SLA_MS });
+      const brief = SL.auditBrief(cfg, { slaMs: SL.SLA_MS });
+      const texts = { json: SL.renderAuditJson(brief), csv: SL.renderAuditCsv(brief), md: SL.renderAuditMarkdown(brief) };
+      state.last.cmp = cmp; state.last.pareto = curve; state.last.brief = brief; state.last.auditText = texts;
+      setHtml('sv-strategies', R.renderStrategyTable(cmp));
+      setText('sv-strategy-note', R.renderStrategyNote(cmp));
+      setHtml('sv-why', cmp.rows.map(function (r) {
+        return '<li><strong>' + R.esc(r.name) + '.</strong> ' + R.esc(r.note || (r.notes[0] || '')) + (r.notes.length ? ' ' + r.notes.map(R.esc).join(' ') : '') + '</li>';
+      }).join(''));
+      renderPareto();
+      setText('sv-code', texts[state.serving.auditTab]);
+      setText('sv-digest', brief.integrity.sha256);
+    }
+
+    function renderPareto() {
+      const curve = state.last.pareto;
+      if (!curve) return;
+      state.serving.inspectIdx = Math.max(0, Math.min(curve.points.length - 1, state.serving.inspectIdx));
+      setHtml('sv-pareto', R.renderParetoChart(curve, state.serving.inspectIdx, isNarrow()));
+      setHtml('sv-pareto-readout', R.renderParetoReadout(curve, state.serving.inspectIdx));
+      setText('sv-pareto-note', R.renderParetoNote(curve));
+      const p = curve.points[state.serving.inspectIdx];
+      setText('o-sv-inspect', p ? 'Batch ' + p.batch : 'n/a');
+      const el = $('f-sv-inspect');
+      if (el) el.value = state.serving.inspectIdx;
+    }
+
+    function selectAuditTab(name) {
+      if (!AUDIT_FILES[name]) return;
+      state.serving.auditTab = name;
+      Object.keys(AUDIT_FILES).forEach(function (k) {
+        const t = $('sv-tab-' + k);
+        if (!t) return;
+        t.setAttribute('aria-selected', k === name ? 'true' : 'false');
+        t.setAttribute('tabindex', k === name ? '0' : '-1');
+      });
+      const panel = $('sv-panel');
+      if (panel) panel.setAttribute('aria-labelledby', 'sv-tab-' + name);
+      if (state.last.auditText) setText('sv-code', state.last.auditText[name]);
+    }
+
+    function copyAudit() {
+      const text = state.last.auditText ? state.last.auditText[state.serving.auditTab] : '';
+      const done = function () { setText('sv-status', 'Copied ' + AUDIT_FILES[state.serving.auditTab].name + '.'); };
+      const fail = function () { setText('sv-status', 'Copy was blocked by the browser. Select the text and copy it by hand.'); };
+      if (win && win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) win.navigator.clipboard.writeText(text).then(done, fail);
+      else fail();
+    }
+
+    function downloadAudit() {
+      if (!state.last.auditText || !win || !win.Blob || !win.URL) return;
+      const f = AUDIT_FILES[state.serving.auditTab];
+      const blob = new win.Blob([state.last.auditText[state.serving.auditTab]], { type: f.type });
+      const url = win.URL.createObjectURL(blob);
+      const a = doc.createElement('a');
+      a.href = url; a.download = f.name;
+      a.click();
+      win.URL.revokeObjectURL(url);
+      setText('sv-status', 'Downloaded ' + f.name + '.');
+    }
+
+    function scenarioLink() {
+      const enc = SL.encodeBookmark(state.scenario);
+      const base = win && win.location && win.location.href ? String(win.location.href).split('#')[0] : '';
+      return base + '#' + enc;
+    }
+
+    function copyScenarioLink() {
+      const link = scenarioLink();
+      const done = function () { setText('sv-status', 'Copied the scenario link.'); };
+      const fail = function () { setText('sv-status', 'Copy was blocked. The link is in the address bar hash.'); };
+      if (win && win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) win.navigator.clipboard.writeText(link).then(done, fail);
+      else fail();
+    }
+
+    function verifyAudit(fromCurrent) {
+      const ta = $('sv-verify-text');
+      const text = fromCurrent && state.last.auditText ? state.last.auditText.json : (ta ? ta.value : '');
+      const res = SL.verifyAuditJson(text);
+      const el = $('sv-verify-result');
+      if (!el) return;
+      if (!res.ok) el.textContent = 'Cannot verify: ' + res.reason + '.';
+      else if (res.match) el.textContent = 'Digest verified. The brief matches its SHA-256 ' + res.recomputed.slice(0, 16) + '...';
+      else el.textContent = 'Digest mismatch. The brief was edited after export: claimed ' + res.claimed.slice(0, 16) + '... but recomputed ' + res.recomputed.slice(0, 16) + '...';
+    }
+
+    function runSelfTests() {
+      const result = SL.runSelfTests(scenarioConfig());
+      state.last.selfTests = result;
+      setText('sv-test-summary', R.renderSelfTestSummary(result));
+      setHtml('sv-test-list', R.renderSelfTestList(result));
+    }
+
+    /* ---------- scenario bookmarks ---------- */
+
+    function applyHashBookmark() {
+      if (!win || !win.location || typeof win.location.hash !== 'string') return false;
+      const decoded = SL.decodeBookmark(win.location.hash);
+      if (!decoded.ok) return false;
+      const model = E.getModel(decoded.scenario.modelId);
+      if (model.allowedWeightPrecisions.indexOf(decoded.scenario.weightPrecision) === -1) {
+        decoded.scenario.weightPrecision = model.nativeWeightPrecision;
+      }
+      state.scenario = Object.assign({}, state.scenario, decoded.scenario);
+      return true;
+    }
+
+    function writeHashBookmark() {
+      if (!win || !win.history || typeof win.history.replaceState !== 'function' || !win.location) return;
+      try {
+        win.history.replaceState(null, '', '#' + SL.encodeBookmark(state.scenario));
+      } catch (err) { /* a file:// page or a locked down frame can refuse replaceState */ }
     }
 
     /* The live bar shows the verdict while the controls are on screen and the full verdict card is not. */
@@ -532,6 +662,43 @@
           if (t && t.focus) t.focus();
         }
       });
+      on('f-sv-inspect', ['input', 'change'], function () {
+        state.serving.inspectIdx = Number($('f-sv-inspect').value) || 0;
+        renderPareto();
+      });
+      on('sv-pareto', ['pointermove', 'click'], function (ev) {
+        const svg = ev.target && ev.target.closest ? ev.target.closest('svg') : null;
+        if (!svg || !svg.getBoundingClientRect || !state.last.pareto) return;
+        const rect = svg.getBoundingClientRect();
+        const w = Number(svg.getAttribute('data-plot').split(',')[2]);
+        const idx = R.paretoNearestIdx(state.last.pareto, (ev.clientX - rect.left) / rect.width * w, isNarrow());
+        if (idx !== state.serving.inspectIdx) schedule(function () { state.serving.inspectIdx = idx; renderPareto(); });
+      });
+      on('sv-tabs', ['click'], function (ev) {
+        const t = ev.target && ev.target.closest ? ev.target.closest('[data-tab]') : null;
+        if (t) selectAuditTab(t.getAttribute('data-tab'));
+      });
+      on('sv-tabs', ['keydown'], function (ev) {
+        const names = Object.keys(AUDIT_FILES);
+        const i = names.indexOf(state.serving.auditTab);
+        let next = null;
+        if (ev.key === 'ArrowRight') next = names[(i + 1) % names.length];
+        else if (ev.key === 'ArrowLeft') next = names[(i + names.length - 1) % names.length];
+        else if (ev.key === 'Home') next = names[0];
+        else if (ev.key === 'End') next = names[names.length - 1];
+        if (next) {
+          if (ev.preventDefault) ev.preventDefault();
+          selectAuditTab(next);
+          const t = $('sv-tab-' + next);
+          if (t && t.focus) t.focus();
+        }
+      });
+      on('sv-copy', ['click'], copyAudit);
+      on('sv-download', ['click'], downloadAudit);
+      on('sv-copy-link', ['click'], copyScenarioLink);
+      on('sv-verify-btn', ['click'], function () { verifyAudit(false); });
+      on('sv-verify-current', ['click'], function () { verifyAudit(true); });
+      on('sv-run-tests', ['click'], runSelfTests);
       on('ex-source', ['change'], function () { state.exportSource = $('ex-source').value; renderExport(); });
       on('ex-copy', ['click'], copyExport);
       on('ex-download', ['click'], downloadExport);
@@ -540,6 +707,7 @@
       on('pr-replay', ['click'], function () { return runProbe('replay'); });
     }
 
+    applyHashBookmark();
     fillScenarioOptions();
     writeScenarioValues();
     writeRouterValues();
@@ -559,12 +727,22 @@
         if (state.last.fp) setHtml('wb-memory', R.renderMemoryDiagram(state.last.fp, wasNarrow));
         renderRoofline();
         renderTtft();
+        renderPareto();
+      });
+      win.addEventListener('hashchange', function () {
+        if (!applyHashBookmark()) return;
+        fillScenarioOptions();
+        writeScenarioValues();
+        renderOutputs();
+        recomputeScenario();
       });
     }
 
     return {
       state: state, applyPreset: applyPreset, recomputeScenario: recomputeScenario, recomputeRouter: recomputeRouter,
-      selectTab: selectTab, readScenario: readScenario, runProbe: runProbe, listModels: listModels, renderExport: renderExport
+      selectTab: selectTab, readScenario: readScenario, runProbe: runProbe, listModels: listModels, renderExport: renderExport,
+      recomputeServing: recomputeServing, selectAuditTab: selectAuditTab, runSelfTests: runSelfTests,
+      verifyAudit: verifyAudit, applyHashBookmark: applyHashBookmark, scenarioLink: scenarioLink
     };
   }
 
