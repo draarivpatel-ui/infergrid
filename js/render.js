@@ -188,7 +188,7 @@
     const rows = [
       ['KV cache per token', num(fp.kv.bytesPerToken) + ' B', 'whole model, all layers'],
       ['KV cache per token per GPU', num(fp.kv.bytesPerTokenPerGpu) + ' B', 'after TP and PP sharding'],
-      ['Weights per GPU', gibStr(fp.bytes.weights, 2), 'total ' + gibStr(fp.bytes.weightsTotal, 1)],
+      ['Weights per GPU', gibStr(fp.bytes.weights, 2), 'fullest stage, total ' + gibStr(fp.bytes.weightsTotal, 1)],
       ['KV pool per GPU', gibStr(fp.bytes.kvPool, 2), num(fp.kv.poolTokens) + ' tokens'],
       ['Full length sequences that fit', num(fp.kv.maxSeqs), num(fp.kv.seqTokens) + ' tokens each'],
       ['KV pool in use at this load', pct(fp.kv.utilization), num(fp.cfg.concurrentSeqs) + ' sequences'],

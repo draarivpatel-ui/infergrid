@@ -176,7 +176,7 @@
     if (raw.indexOf(BOOKMARK_PREFIX) !== 0) return { ok: false, reason: 'missing ' + BOOKMARK_PREFIX + ' prefix' };
     const body = raw.slice(BOOKMARK_PREFIX.length);
     const bytes = b64urlDecode(body);
-    if (!bytes) return { ok: false, reason: 'bad base64url body' };
+    if (!bytes || b64urlEncode(bytes) !== body) return { ok: false, reason: 'bad base64url body' };
     let obj;
     try { obj = JSON.parse(utf8Decode(bytes)); } catch (err) { return { ok: false, reason: 'bad json' }; }
     if (!obj || typeof obj !== 'object' || obj.v !== 1) return { ok: false, reason: 'unsupported version' };
@@ -394,7 +394,7 @@
       batches = [];
       for (let b = 1; b <= PARETO_BATCH_MAX; b++) batches.push(b);
     }
-    batches = Array.from(new Set(batches.map(function (b) { return Math.round(b); }).filter(function (b) { return Number.isFinite(b) && b >= 1; })));
+    batches = Array.from(new Set(batches.map(function (b) { return Math.round(b); }).filter(function (b) { return Number.isFinite(b) && b >= 1 && b <= BOOKMARK_NUMERIC.concurrentSeqs[1]; })));
     batches.sort(function (a, b) { return a - b; });
     const ctx = E.makeContext(cfg);
     const ctxTokens = meanCtx(cfg);

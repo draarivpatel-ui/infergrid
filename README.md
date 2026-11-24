@@ -23,7 +23,7 @@ The Run self tests panel executes the same invariants the Node suite covers, inc
 
 ## Math and planner outputs
 
-KV bytes per token are `2 * layers * KV heads * head dimension * bytes`. Per-device head and layer counts use ceiling division; capacity is allocated in token blocks. Weight quantization retains 16-bit embedding and output matrices.
+KV bytes per token are `2 * layers * KV heads * head dimension * bytes`. Per-device head and layer counts use ceiling division; capacity is allocated in token blocks. Per-GPU weight memory uses the fullest pipeline stage, with input and output embeddings placed on the pipeline end stages rather than averaged across every stage. Weight quantization retains 16-bit embedding and output matrices.
 
 `kvCapacityEnvelope` reports the exact sequence length used by the footprint. `configSensitivity` reports normalized inputs, including utilization clamps. `throughputCurve` retains verdicts for every sample and excludes batches that cannot fit from the plotted curve and reported peak.
 

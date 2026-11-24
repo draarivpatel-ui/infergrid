@@ -32,6 +32,13 @@
     outputTokens: 256
   });
   const DEFAULT_EFFICIENCY = Object.freeze({ memory: 0.8, compute: 0.5, comm: 0.75 });
+  /* Upper bounds mirror the bookmark and UI domains. They keep hostile or
+   * pasted input finite instead of letting token squared prefill arithmetic
+   * or activation estimates overflow into Infinity. */
+  const CONFIG_LIMITS = Object.freeze({
+    promptTokens: 1048576, outputTokens: 1048576, concurrentSeqs: 2048,
+    maxNumSeqs: 2048, maxNumBatchedTokens: 262144, blockSize: 1024, maxModelLen: 1048576
+  });
   const INTERNODE_LINK = Object.freeze({ kind: 'infiniband', gbsPerDir: 50, latencyUs: 25 });
   const TP_CHOICES = Object.freeze([1, 2, 4, 8]);
   const PP_CHOICES = Object.freeze([1, 2, 4]);
@@ -226,13 +233,15 @@
     cfg.tp = Math.round(fin(cfg.tp, DEFAULTS.tp));
     cfg.pp = Math.round(fin(cfg.pp, DEFAULTS.pp));
     cfg.gpuMemoryUtilization = clamp(fin(cfg.gpuMemoryUtilization, DEFAULTS.gpuMemoryUtilization), 0.3, 0.98);
-    cfg.maxNumSeqs = Math.max(1, Math.round(fin(cfg.maxNumSeqs, DEFAULTS.maxNumSeqs)));
-    cfg.maxNumBatchedTokens = Math.max(256, Math.round(fin(cfg.maxNumBatchedTokens, DEFAULTS.maxNumBatchedTokens)));
-    cfg.blockSize = Math.max(1, Math.round(fin(cfg.blockSize, DEFAULTS.blockSize)));
-    cfg.concurrentSeqs = Math.max(1, Math.round(fin(cfg.concurrentSeqs, DEFAULTS.concurrentSeqs)));
-    cfg.promptTokens = Math.max(1, Math.round(fin(cfg.promptTokens, DEFAULTS.promptTokens)));
-    cfg.outputTokens = Math.max(1, Math.round(fin(cfg.outputTokens, DEFAULTS.outputTokens)));
-    if (!(Number.isFinite(cfg.maxModelLen) && cfg.maxModelLen > 0)) cfg.maxModelLen = Math.min(model.contextMax, cfg.promptTokens + cfg.outputTokens);
+    cfg.maxNumSeqs = clamp(Math.round(fin(cfg.maxNumSeqs, DEFAULTS.maxNumSeqs)), 1, CONFIG_LIMITS.maxNumSeqs);
+    cfg.maxNumBatchedTokens = clamp(Math.round(fin(cfg.maxNumBatchedTokens, DEFAULTS.maxNumBatchedTokens)), 256, CONFIG_LIMITS.maxNumBatchedTokens);
+    cfg.blockSize = clamp(Math.round(fin(cfg.blockSize, DEFAULTS.blockSize)), 1, CONFIG_LIMITS.blockSize);
+    cfg.concurrentSeqs = clamp(Math.round(fin(cfg.concurrentSeqs, DEFAULTS.concurrentSeqs)), 1, CONFIG_LIMITS.concurrentSeqs);
+    cfg.promptTokens = clamp(Math.round(fin(cfg.promptTokens, DEFAULTS.promptTokens)), 1, CONFIG_LIMITS.promptTokens);
+    cfg.outputTokens = clamp(Math.round(fin(cfg.outputTokens, DEFAULTS.outputTokens)), 1, CONFIG_LIMITS.outputTokens);
+    const maxModelLenInput = fin(cfg.maxModelLen, NaN);
+    if (!(Number.isFinite(maxModelLenInput) && maxModelLenInput > 0)) cfg.maxModelLen = Math.min(model.contextMax, cfg.promptTokens + cfg.outputTokens);
+    else cfg.maxModelLen = clamp(Math.round(maxModelLenInput), 1, CONFIG_LIMITS.maxModelLen);
     cfg.efficiency = Object.assign({}, DEFAULT_EFFICIENCY, cfg.efficiency || {});
     // Efficiencies are fractions of peak: outside (0, 1] the roofline invents
     // speedups, so clamp to a physically sane band.
@@ -275,6 +284,34 @@
     const p = getPrecision(weightPrecisionId);
     if (p.id === 'fp16') return model.params * 2;
     return model.nonEmbedParams * p.weightBytes + model.embedParams * 2;
+  }
+
+  /* Per GPU resident weights. Pipeline stages can hold different layer counts,
+   * and embeddings live on the end stages rather than being smeared evenly
+   * across the pipeline. The capacity question is the fullest stage, because
+   * that is the first GPU that runs out of memory. Tied embeddings are counted
+   * on both end stages when PP separates them. */
+  function weightBytesPerGpu(model, weightPrecisionId, tp, pp) {
+    const p = getPrecision(weightPrecisionId);
+    const tpSafe = Math.max(1, tp);
+    const ppSafe = Math.max(1, pp);
+    const qWidth = model.nQ * model.headDim;
+    const kvWidth = model.nKv * model.headDim;
+    const attn = model.dModel * qWidth + 2 * model.dModel * kvWidth + qWidth * model.dModel;
+    const mlp = (model.gatedMlp ? 3 : 2) * model.dModel * model.ffn;
+    const perLayer = attn + mlp + 2 * model.dModel;
+    const baseLayers = Math.floor(model.layers / ppSafe);
+    const remainder = model.layers % ppSafe;
+    const embeddingMatrixBytes = model.vocab * model.dModel * 2;
+    let maxBytes = 0;
+    for (let stage = 0; stage < ppSafe; stage++) {
+      const layers = baseLayers + (stage < remainder ? 1 : 0);
+      let bytes = (layers * perLayer + (stage === ppSafe - 1 ? model.dModel : 0)) * p.weightBytes / tpSafe;
+      const embeddingCopies = (stage === 0 ? 1 : 0) + (stage === ppSafe - 1 && !(model.tiedEmbeddings && ppSafe === 1) ? 1 : 0);
+      bytes += embeddingCopies * embeddingMatrixBytes / tpSafe;
+      maxBytes = Math.max(maxBytes, bytes);
+    }
+    return maxBytes;
   }
 
   /* Bytes streamed from memory per decode step. The input embedding table is a
@@ -358,7 +395,7 @@
     // divisor so the breakdown below never renders "Infinity GiB".
     const gpusPerReplica = Math.max(1, cfg.tp * cfg.pp);
     const weightsTotal = weightBytes(model, cfg.weightPrecision);
-    const weights = weightsTotal / gpusPerReplica;
+    const weights = weightBytesPerGpu(model, cfg.weightPrecision, cfg.tp, cfg.pp);
     const activation = activationBytes(model, cfg);
     const runtime = runtimeBytes(cfg);
     const fixed = weights + activation + runtime;
@@ -387,7 +424,7 @@
     const steps = [
       { label: 'KV bytes per token', formula: '2 x ' + model.layers + ' layers x ' + model.nKv + ' KV heads x ' + model.headDim + ' head dim x ' + getPrecision(cfg.kvPrecision).kvBytes + ' B', value: fmtInt(kvTokTotal) + ' B' },
       { label: 'KV bytes per token per GPU', formula: '2 x ' + Math.ceil(model.layers / cfg.pp) + ' layers x ' + Math.ceil(model.nKv / cfg.tp) + ' heads x ' + model.headDim + ' x ' + getPrecision(cfg.kvPrecision).kvBytes + ' B', value: fmtInt(kvTokGpu) + ' B' },
-      { label: 'Weights per GPU', formula: fmtGiB(weightsTotal) + ' / ' + gpusPerReplica + ' GPUs', value: fmtGiB(weights) },
+      { label: 'Weights per GPU', formula: 'fullest pipeline stage; ' + fmtGiB(weightsTotal) + ' checkpoint total across ' + gpusPerReplica + ' GPUs', value: fmtGiB(weights) },
       { label: 'Activations per GPU', formula: fmtInt(cfg.maxNumBatchedTokens) + ' batched tokens x hidden and FFN buffers, plus fp32 logits', value: fmtGiB(activation) },
       { label: 'Runtime per GPU', formula: 'CUDA context, NCCL buffers and CUDA graphs', value: fmtGiB(runtime) },
       { label: 'Budget per GPU', formula: gpu.memGiB + ' GiB x ' + cfg.gpuMemoryUtilization.toFixed(2) + ' utilization', value: fmtGiB(budget) },
@@ -672,13 +709,16 @@
       return p;
     });
     const order = requests.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
-      return (a.r.arrivalMs || 0) - (b.r.arrivalMs || 0) || a.i - b.i;
+      const aa = a.r && Number.isFinite(a.r.arrivalMs) ? Math.max(0, a.r.arrivalMs) : 0;
+      const bb = b.r && Number.isFinite(b.r.arrivalMs) ? Math.max(0, b.r.arrivalMs) : 0;
+      return aa - bb || a.i - b.i;
     });
     const decisions = [];
     let rr = 0;
 
     order.forEach(function (entry) {
-      const req = entry.r;
+      const malformed = !entry.r || typeof entry.r !== 'object';
+      const req = malformed ? {} : entry.r;
       // Missing or garbage fields get permissive defaults so a hand built
       // request list routes instead of collapsing into NaN comparisons.
       const now = Number.isFinite(req.arrivalMs) ? Math.max(0, req.arrivalMs) : 0;
@@ -686,13 +726,23 @@
       const outputTokens = Number.isFinite(req.outputTokens) ? Math.max(0, Math.round(req.outputTokens)) : 0;
       const totalTokens = inputTokens + outputTokens;
       const reqComplexity = Number.isFinite(req.complexity) ? req.complexity : 0;
-      const sloTtft = Number.isFinite(req.sloTtftMs) ? req.sloTtftMs : Infinity;
-      const sloItl = Number.isFinite(req.sloItlMs) ? req.sloItlMs : Infinity;
+      const sloTtft = Number.isFinite(req.sloTtftMs) ? Math.max(0, req.sloTtftMs) : Infinity;
+      const sloItl = Number.isFinite(req.sloItlMs) ? Math.max(0, req.sloItlMs) : Infinity;
       const decision = {
         requestId: req.id, inputTokens: inputTokens, outputTokens: outputTokens, complexity: reqComplexity,
         arrivalMs: now, poolId: null, replica: null, status: 'rejected', reason: '', ttftMs: 0, itlMs: 0, e2eMs: 0, cost: 0,
-        kvOversubscribed: false, candidates: [], front: []
+        kvOversubscribed: false, candidates: [], front: [], _order: entry.i
       };
+      if (malformed) {
+        decision.reason = 'malformed_request';
+        decisions.push(decision);
+        return;
+      }
+      if (totalTokens < 1) {
+        decision.reason = 'empty_request';
+        decisions.push(decision);
+        return;
+      }
       const capable = pools.filter(function (p) { return p.usable && p.capability + 1e-9 >= reqComplexity; });
       if (!pools.some(function (p) { return p.usable; })) {
         decision.reason = 'no_usable_pool';
@@ -787,8 +837,8 @@
       decisions.push(decision);
     });
 
-    const original = requests.map(function (r) { return r.id; });
-    decisions.sort(function (a, b) { return original.indexOf(a.requestId) - original.indexOf(b.requestId); });
+    decisions.sort(function (a, b) { return a._order - b._order; });
+    decisions.forEach(function (d) { delete d._order; });
     return {
       policy: opts.policy, decisions: decisions,
       pools: pools.map(function (p) {
@@ -1228,8 +1278,8 @@
   async function probeEndpoint(options) {
     const fetchImpl = options.fetchImpl || fetch;
     const now = options.now || function () { return performance.now(); };
-    const promptTokens = clamp(fin(options.promptTokens, 256), 1, MAX_PROBE_PROMPT_TOKENS);
-    const maxTokens = clamp(fin(options.maxTokens, 64), 1, MAX_PROBE_OUTPUT_TOKENS);
+    const promptTokens = Math.round(clamp(fin(options.promptTokens, 256), 1, MAX_PROBE_PROMPT_TOKENS));
+    const maxTokens = Math.round(clamp(fin(options.maxTokens, 64), 1, MAX_PROBE_OUTPUT_TOKENS));
     const headers = { 'Content-Type': 'application/json' };
     if (options.apiKey) headers.Authorization = 'Bearer ' + options.apiKey;
     const started = now();
@@ -1307,7 +1357,7 @@
       }
       const body = JSON.parse(init.body);
       const promptTokens = Math.round(body.messages[0].content.length / 4);
-      const n = clamp(fin(body.max_tokens, 1), 1, MAX_PROBE_OUTPUT_TOKENS);
+      const n = Math.round(clamp(fin(body.max_tokens, 1), 1, MAX_PROBE_OUTPUT_TOKENS));
       const first = prefillStepFromMetrics(metrics, promptTokens) * (1 + 0.08 * (rnd() - 0.5));
       const gaps = [];
       for (let i = 0; i < n; i++) gaps.push(i === 0 ? first : metrics.decode.singleStreamItlMs * (1 + 0.12 * (rnd() - 0.5)));
@@ -1441,11 +1491,24 @@
     const batches = (batchSizes || [1, 2, 4, 8, 16, 32, 64, 128]).slice();
     const base = normalizeConfig(input);
     const points = batches.map(function (n) {
-      const cfg = Object.assign({}, base, { concurrentSeqs: n });
+      const numeric = Number(n);
+      const batch = Number.isFinite(numeric) ? Math.round(numeric) : NaN;
+      if (!Number.isFinite(batch) || batch < 1 || batch > CONFIG_LIMITS.concurrentSeqs) {
+        return {
+          batch: Number.isFinite(batch) ? batch : n,
+          verdict: 'invalid',
+          itlMs: 0,
+          tokensPerSecReplica: 0,
+          tokensPerSecPerSeq: 0,
+          boundBy: null,
+          feasible: false
+        };
+      }
+      const cfg = Object.assign({}, base, { concurrentSeqs: batch });
       const fp = computeModelFootprint(cfg);
       const m = computeRooflineMetrics(cfg);
       return {
-        batch: n,
+        batch: batch,
         verdict: fp.verdict,
         itlMs: round(m.decode.itlMs, 4),
         tokensPerSecReplica: round(m.decode.tokensPerSecReplica, 2),
@@ -1528,7 +1591,7 @@
       verdict: fp.verdict,
       budgetEqualsCapacityTimesUtil: Math.abs(fp.bytes.budget - fp.bytes.capacity * fp.cfg.gpuMemoryUtilization) < 1,
       kvPoolNonNegative: fp.bytes.kvPool >= 0,
-      weightsPerGpuEqualsTotalOverReplicas: Math.abs(fp.bytes.weights - fp.bytes.weightsTotal / fp.gpusPerReplica) < 1,
+      weightsPerGpuCoversFullestPipelineStage: fp.bytes.weights + 1 >= fp.bytes.weightsTotal / fp.gpusPerReplica,
       singleStreamItlNotAboveBatch: m.decode.singleStreamItlMs <= m.decode.itlMs + 1e-6,
       fittingLayouts: sweep.fittingCount,
       allowedPrecisions: trade.rows.length,
@@ -1537,13 +1600,13 @@
   }
 
   return {
-    GIB: GIB, DEFAULTS: DEFAULTS, DEFAULT_EFFICIENCY: DEFAULT_EFFICIENCY, TP_CHOICES: TP_CHOICES, PP_CHOICES: PP_CHOICES,
+    GIB: GIB, DEFAULTS: DEFAULTS, DEFAULT_EFFICIENCY: DEFAULT_EFFICIENCY, CONFIG_LIMITS: CONFIG_LIMITS, TP_CHOICES: TP_CHOICES, PP_CHOICES: PP_CHOICES,
     PRECISIONS: PRECISIONS, PRECISION_IDS: PRECISION_IDS, GPUS: GPUS, GPU_IDS: GPU_IDS, MODELS: MODELS, MODEL_IDS: MODEL_IDS,
     REFERENCE_CLUSTER: REFERENCE_CLUSTER, WORKLOAD_PRESETS: WORKLOAD_PRESETS,
     getModel: getModel, getGpu: getGpu, getPrecision: getPrecision, getPreset: getPreset,
     normalizeConfig: normalizeConfig, validateParallelism: validateParallelism,
     kvBytesPerToken: kvBytesPerToken, kvBytesPerTokenPerGpu: kvBytesPerTokenPerGpu,
-    weightBytes: weightBytes, weightReadBytes: weightReadBytes, activationBytes: activationBytes, runtimeBytes: runtimeBytes,
+    weightBytes: weightBytes, weightBytesPerGpu: weightBytesPerGpu, weightReadBytes: weightReadBytes, activationBytes: activationBytes, runtimeBytes: runtimeBytes,
     computeRate: computeRate, computeModelFootprint: computeModelFootprint,
     makeContext: makeContext, decodeStep: decodeStep, prefillStep: prefillStep, allReduceMs: allReduceMs,
     computeRooflineMetrics: computeRooflineMetrics, ttftVsBatch: ttftVsBatch, rooflineCurve: rooflineCurve,

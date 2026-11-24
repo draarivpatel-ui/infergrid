@@ -190,7 +190,7 @@ test('PL 16: scenarioInvariants holds for every model at its native precision', 
     const inv = E.scenarioInvariants(cfg);
     assert.equal(inv.ok, true, m);
     assert.equal(inv.budgetEqualsCapacityTimesUtil, true, m + ' budget identity');
-    assert.equal(inv.weightsPerGpuEqualsTotalOverReplicas, true, m + ' weight identity');
+    assert.equal(inv.weightsPerGpuCoversFullestPipelineStage, true, m + ' weight identity');
     assert.equal(inv.kvPoolNonNegative, true, m + ' kv pool');
     assert.equal(inv.headroomNonNegative, true, m + ' headroom');
     assert.equal(inv.singleStreamItlNotAboveBatch, true, m + ' itl');

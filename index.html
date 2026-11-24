@@ -77,7 +77,7 @@
   </section>
 </noscript>
 
-<section class="workbench wrap" id="workbench" aria-labelledby="wb-title">
+<section class="workbench wrap" id="workbench" tabindex="-1" aria-labelledby="wb-title">
   <div class="section-head">
     <h2 id="wb-title">Capacity workbench</h2>
     <p>Pick a model, a GPU layout and a load. The diagram, the verdict and both charts update as you move any control.</p>
@@ -461,8 +461,9 @@
       <pre class="code small" tabindex="0"><code>KV bytes per token = 2 x L x n_kv x d_head x bytes
 per GPU = 2 x ceil(L / PP) x ceil(n_kv / TP) x d_head x bytes
 weights = non-embedding params x bytes + embeddings x 2
+per-GPU weights = fullest pipeline stage, embeddings on end stages
 budget = HBM x gpu-memory-utilization
-KV pool = budget - weights/(TP x PP) - activations - runtime
+KV pool = budget - per-GPU weights - activations - runtime
 sequences = floor(pool blocks / blocks per sequence)</code></pre>
       <p>Embeddings and the output head stay at 16 bit when the rest is quantized. Blocks are 16 tokens, as in serving engine. Parameter counts are derived from layers, hidden size, heads and FFN width, then checked against nominal fixture targets in the test suite.</p>
     </article>
