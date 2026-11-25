@@ -7,7 +7,7 @@
   --color-paper-3: #E3DECF;
   --color-ink: #141615;
   --color-ink-2: #3E4240;
-  --color-ink-3: #666A66;
+  --color-ink-3: #494D49;
   --color-line: #D6D1C3;
   --color-line-strong: #B5AF9E;
   --color-grid: rgba(20, 22, 21, 0.055);
@@ -18,11 +18,13 @@
   /* signal */
   --color-signal: #0F766E;
   --color-signal-ink: #0A5A54;
+  --color-signal-deep: #084843;
   --color-signal-wash: #D5E8E2;
   --color-emerald: #10B981;
   --color-emerald-soft: #86D6B8;
   --color-amber: #D97706;
   --color-amber-ink: #854606;
+  --color-amber-deep: #653A04;
   --color-amber-wash: #F3E2C3;
   --color-danger: #DC2626;
   --color-danger-ink: #A11A1A;
@@ -86,7 +88,7 @@ code { font-size: 0.9em; }
 .fine { font-size: var(--text-sm); color: var(--color-ink-3); max-width: 75ch; }
 .muted { color: var(--color-ink-3); }
 .bad-text { color: var(--color-danger-ink); }
-.warn-text { color: var(--color-amber-ink); }
+.warn-text { color: var(--color-amber-deep); }
 
 /* header */
 .site-header { position: sticky; top: 0; z-index: 50; background: var(--color-paper); border-bottom: var(--rule) solid var(--color-line); }
@@ -325,7 +327,7 @@ pre.code.small { border: var(--rule) solid var(--color-line); border-radius: var
 .pl-svg .pl-line { fill: none; stroke: var(--color-signal); stroke-width: 2; }
 .pl-svg .pl-dot { fill: var(--color-signal); }
 .pl-svg .pl-bar { fill: var(--color-signal); opacity: 0.82; }
-.pl-table-fit { color: var(--color-signal); }
+.pl-table-fit, .ok-text { color: var(--color-signal-deep); }
 .pl-table-tight { color: var(--color-amber); }
 .pl-table-oom { color: var(--color-ink-2); }
 @media (max-width: 760px) {
@@ -341,11 +343,6 @@ pre.code.small { border: var(--rule) solid var(--color-line); border-radius: var
   .hero-seg:nth-child(4) { animation-delay: 210ms; }
   .hero-seg:nth-child(5) { animation-delay: 280ms; }
 }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  * { transition-duration: 0.01ms !important; }
-}
-
 /* live verdict, shown on narrow screens while the controls are stacked above the results */
 .live-bar { display: none; }
 .live-pill { display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; min-height: 48px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); border: var(--rule) solid currentColor; box-shadow: var(--shadow-float); text-decoration: none; font-size: var(--text-sm); }
@@ -397,8 +394,7 @@ pre.code.small { border: var(--rule) solid var(--color-line); border-radius: var
 }
 
 /* serving lab */
-.ok-text { color: var(--color-signal-ink); }
-.row-nofit th, .row-nofit td { color: var(--color-ink-3); background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--color-danger-wash) 6px 7px); }
+.row-nofit th, .row-nofit td { color: var(--color-ink-3); background: var(--color-danger-wash); }
 .sl-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; border: var(--rule) solid var(--color-line-strong); font: 600 var(--text-xs)/1.4 var(--font-mono); white-space: nowrap; }
 .sl-badge-mem { background: var(--color-signal-wash); color: var(--color-signal-ink); border-color: var(--color-emerald-soft); }
 .sl-badge-compute { background: var(--color-amber-wash); color: var(--color-amber-ink); border-color: var(--color-amber); }
@@ -423,4 +419,9 @@ pre.code.small { border: var(--rule) solid var(--color-line); border-radius: var
 .selftest-name { font-weight: 600; }
 @media (max-width: 620px) {
   .chart-pareto .axis-text, .chart-pareto .annot-text, .chart-pareto .cross-text, .chart-pareto .px-badge-text { font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition-duration: 0.01ms !important; }
 }

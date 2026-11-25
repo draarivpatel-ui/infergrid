@@ -239,9 +239,15 @@ test('prose in the page has no colons outside code, URLs and times', () => {
 test('stylesheet starts with the Hallmark stamp and respects reduced motion', () => {
   assert.match(css.split('\n')[0], /^\/\* Hallmark · genre: modern-minimal · macrostructure: Workbench/);
   assert.match(css, /prefers-reduced-motion: reduce/);
+  const reduceAt = css.indexOf('@media (prefers-reduced-motion: reduce)');
+  const liveTransitionAt = css.indexOf('.live-bar { display: block;');
+  assert.ok(reduceAt > liveTransitionAt, 'reduced-motion override must follow later transition rules');
   assert.match(css, /overflow-x: clip/);
   assert.match(css, /:focus-visible/);
   assert.ok(!/transition:\s*all/.test(css));
+  assert.match(css, /--color-ink-3: #494D49/, 'muted text keeps AA contrast on status table rows');
+  assert.match(css, /\.pl-table-fit, \.ok-text \{ color: var\(--color-signal-deep\)/);
+  assert.match(css, /\.row-nofit th, \.row-nofit td \{[^}]*background: var\(--color-danger-wash\)/);
 });
 
 /* ---------- renderers ---------- */
