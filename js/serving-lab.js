@@ -118,9 +118,11 @@
   /* CSV injection safe cell: strips line breaks and tabs, prefixes a single
    * quote on spreadsheet formula triggers, doubles and wraps quotes. */
   function csvCell(v) {
+    const numeric = typeof v === 'number' && Number.isFinite(v);
     let s = v === null || v === undefined ? '' : String(v);
+    const formula = /^[\s\p{Cf}\p{Cc}]*[=+\-@\t\r]/u.test(s);
     s = s.replace(/[\r\n]+/g, ' ').replace(/\t/g, ' ');
-    if (/^[=+\-@]/.test(s)) s = "'" + s;
+    if (!numeric && formula) s = "'" + s;
     if (/[",]/.test(s) || s !== s.trim()) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   }

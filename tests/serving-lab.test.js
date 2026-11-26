@@ -579,3 +579,12 @@ test('every quantization check runs per model', () => {
   assert.equal(quant.length, E.MODELS.length);
   quant.forEach((c) => assert.equal(c.pass, true, c.id));
 });
+
+
+test('batch4 csv guard covers invisible unicode prefixes and numeric negatives', () => {
+  for (const input of ['\u200b=cmd', '\ufeff=cmd', '\u00a0=cmd', '\u2060@cmd', ' \u200b\t=cmd']) {
+    const out = SL.csvCell(input);
+    assert.ok(out.startsWith("'") || out.startsWith("\"'"), input + ' -> ' + out);
+  }
+  assert.ok(!String(SL.csvCell(-12.5)).includes("'"));
+});
