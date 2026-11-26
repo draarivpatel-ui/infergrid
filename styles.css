@@ -15,6 +15,11 @@
   --color-edge: rgba(20, 22, 21, 0.2);
   --color-edge-clear: rgba(20, 22, 21, 0);
   --shadow-float: 0 6px 24px rgba(20, 22, 21, 0.18);
+  --print-paper: #FFFFFF;
+  --print-ink: #111111;
+  --print-ink-soft: #333333;
+  --print-line: #999999;
+  --print-line-strong: #666666;
   /* signal */
   --color-signal: #0F766E;
   --color-signal-ink: #0A5A54;
@@ -424,4 +429,22 @@ pre.code.small { border: var(--rule) solid var(--color-line); border-radius: var
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   * { transition-duration: 0.01ms !important; }
+}
+
+@media print {
+  @page { margin: 0.5in; }
+  :root {
+    --color-paper: var(--print-paper); --color-paper-2: var(--print-paper); --color-paper-3: var(--color-paper-2);
+    --color-ink: var(--print-ink); --color-ink-2: var(--print-ink-soft); --color-ink-3: var(--print-ink-soft);
+    --color-line: var(--print-line); --color-line-strong: var(--print-line-strong); --shadow-float: none;
+  }
+  body { background: var(--color-paper) !important; color: var(--color-ink) !important; }
+  .skip-link, .site-header nav, .nav-cta, .cta-row, .preset-row, .controls,
+  #probe-form, .code-actions, .probe-actions, .live-bar, button, input, select, textarea { display: none !important; }
+  .site-header { position: static !important; }
+  .hero, .wb-grid, .memory-layout, .planner-grid, .method-grid { display: block !important; }
+  .panel, .hero-card { box-shadow: none !important; break-inside: avoid; }
+  .table-scroll, pre.code { max-height: none !important; overflow: visible !important; }
+  pre.code { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
+  canvas, svg { max-width: 100% !important; }
 }
