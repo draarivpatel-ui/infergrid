@@ -106,6 +106,19 @@ test('a garbage base port is replaced by the default', () => {
   assert.ok(m.warnings.some((w) => /not a valid TCP port/.test(w)));
 });
 
+test('generated services bind loopback and keep model caches off the shared host cache', () => {
+  const m = E.exportClusterManifest([SMALL]);
+  assert.match(m.composeYaml, /"127\.0\.0\.1:8000:8000"/);
+  assert.match(m.composeYaml, /infergrid-model-cache-edge-r0:/);
+  assert.match(m.composeYaml, /^volumes:$/m);
+  assert.match(m.serveScript, /--host 127\.0\.0\.1/);
+  assert.match(m.trtllmScript, /--host 127\.0\.0\.1/);
+  assert.doesNotMatch(m.composeYaml + m.serveScript + m.trtllmScript, /--host 0\.0\.0\.0|\$\{HOME\}\/\.cache/);
+  assert.match(m.serveScript + m.trtllmScript, /HF_HOME/);
+  assert.ok(m.warnings.some((w) => /firewall restricted private network/.test(w)));
+  assert.ok(m.warnings.some((w) => /verifying checkpoint integrity/.test(w)));
+});
+
 /* F6: probe sizes are capped on both live and replay paths */
 test('probe prompts and replay frames honor hard caps', async () => {
   const prompt = E.buildProbePrompt(1e9);

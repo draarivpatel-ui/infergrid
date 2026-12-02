@@ -588,3 +588,11 @@ test('batch4 csv guard covers invisible unicode prefixes and numeric negatives',
   }
   assert.ok(!String(SL.csvCell(-12.5)).includes("'"));
 });
+
+test('csv guard covers fullwidth small form and unicode minus formula triggers', () => {
+  for (const code of [0xFF1D, 0xFF0B, 0xFF0D, 0xFF20, 0xFE62, 0xFE63, 0xFE66, 0x2212]) {
+    const input = String.fromCodePoint(code) + 'cmd';
+    const out = SL.csvCell(input);
+    assert.ok(out.startsWith("'") || out.startsWith("\"'"), code.toString(16) + ' -> ' + out);
+  }
+});

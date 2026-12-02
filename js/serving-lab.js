@@ -120,7 +120,7 @@
   function csvCell(v) {
     const numeric = typeof v === 'number' && Number.isFinite(v);
     let s = v === null || v === undefined ? '' : String(v);
-    const formula = /^[\s\p{Cf}\p{Cc}]*[=+\-@\t\r]/u.test(s);
+    const formula = /^[\s\p{Cf}\p{Cc}]*[=+\-@\t\r\uFF1D\uFF0B\uFF0D\uFF20\uFE62\uFE63\uFE66\u2212]/u.test(s);
     s = s.replace(/[\r\n]+/g, ' ').replace(/\t/g, ' ');
     if (!numeric && formula) s = "'" + s;
     if (/[",]/.test(s) || s !== s.trim()) s = '"' + s.replace(/"/g, '""') + '"';
@@ -648,7 +648,9 @@
 
     // CSV escaping and injection neutralization.
     checks.push(check('csv-formula', 'CSV formula cell is prefixed',
-      csvCell('=1+1') === "'=1+1" && csvCell('@sum') === "'@sum" && csvCell('-2') === "'-2", '= -> \'= and @ -> \'@'));
+      csvCell('=1+1') === "'=1+1" && csvCell('@sum') === "'@sum" && csvCell('-2') === "'-2" &&
+      csvCell(String.fromCodePoint(0xFF1D) + '2').startsWith("'") && csvCell(String.fromCodePoint(0x2212) + '2').startsWith("'"),
+      'ascii and unicode triggers'));
     checks.push(check('csv-quote', 'CSV commas and quotes are wrapped and doubled',
       csvCell('a,"b"') === '"a,""b"""', csvCell('a,"b"')));
     checks.push(check('csv-crlf', 'CSV line breaks and tabs are stripped',

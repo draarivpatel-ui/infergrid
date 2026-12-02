@@ -31,7 +31,7 @@ KV bytes per token are `2 * layers * KV heads * head dimension * bytes`. Per-dev
 
 ## Export and probe limits
 
-Configuration exports are templates. Replace `your-org/your-checkpoint` with a real checkpoint matching the architecture and selected precision, choose a tested runtime image, and check runtime flags. The API accepts a validated `modelRepository` owner/name identifier. Neither checkpoint existence nor deployment success is asserted.
+Configuration exports are templates. Replace `your-org/your-checkpoint` with a real checkpoint matching the architecture and selected precision, choose a tested runtime image, and check runtime flags. The API accepts a validated `modelRepository` owner/name identifier. Neither checkpoint existence nor deployment success is asserted. Generated listeners and published ports bind loopback by default, and generated model caches are isolated from the host user's shared cache. Expose an inference port only behind authentication on a firewall restricted private network after explicit review.
 
 The default probe URL is `http://localhost:8000/v1`. Live calls require your endpoint to support cross-origin requests. Credentials stay in the current page state, and replay data is explicitly synthetic.
 
