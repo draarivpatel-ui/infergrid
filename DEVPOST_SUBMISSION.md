@@ -8,6 +8,8 @@ Serving capacity is often discovered too late. A model can look affordable on pa
 
 InferGrid is an offline browser workbench for open weight text model serving. It calculates per-GPU weight memory, KV cache, activation and runtime allowances for a selected architecture and parallel layout. It estimates prefill and decode behavior from memory bandwidth, compute throughput and communication assumptions, routes seeded synthetic requests across pools, and compares five serving strategies on one scenario. It also sweeps hardware layouts, precision, context length, configuration and concurrency, then exports configuration templates with explicit placeholders.
 
+The hero now frames the capacity problem in one sentence and includes a 1-click Run 30s Judge Demo button. The demo loads a 64 sequence long-context KV cliff, recomputes the memory footprint and roofline in the live workbench, replays the matching burst through the Pareto pool router, and presents a verdict card with exact free HBM, the number of sequences over the cliff, router TTFT improvement and removed KV preemptions.
+
 The serving lab can export a deterministic capacity brief as JSON, CSV or Markdown. The brief carries an unkeyed SHA-256 digest for tamper detection, and a strict `#ig=` bookmark restores a normalized scenario.
 
 ## How we built it

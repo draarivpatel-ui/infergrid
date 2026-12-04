@@ -58,9 +58,15 @@
 <section class="hero wrap" aria-labelledby="hero-title">
   <div class="hero-copy">
     <h1 id="hero-title">Know where your VRAM goes.</h1>
+    <p class="lede">Serving capacity fails at the KV cache cliff long before the average GPU looks busy.</p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="#workbench">Open the workbench</a>
+      <button type="button" class="btn btn-primary" id="judge-demo-btn">Run 30s Judge Demo</button>
+      <a class="btn btn-quiet" href="#workbench">Open the workbench</a>
       <a class="btn btn-quiet" href="#method">Read the physics</a>
+    </div>
+    <div class="judge-demo-card" id="judge-demo-card" aria-live="polite">
+      <p class="judge-demo-kicker">Judge demo ready</p>
+      <p class="judge-demo-copy">One click loads a 64 sequence KV cliff, replays memory and roofline math, then routes the long context burst across the pool router.</p>
     </div>
     <p class="fine hero-fine">Runs entirely in your browser with no key and no server. Every number comes from a datasheet or a published model config, and the arithmetic is shown.</p>
   </div>

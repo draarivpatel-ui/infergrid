@@ -132,6 +132,16 @@ nav { flex: 1 1 auto; min-width: 0; }
 .lede { font-size: var(--text-lg); color: var(--color-ink-2); max-width: 54ch; margin-bottom: var(--space-5); }
 .cta-row { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-5); }
 .hero-fine { max-width: 54ch; }
+.judge-demo-card { margin: 0 0 var(--space-5); max-width: 54ch; background: var(--color-paper-2); border: var(--rule) solid var(--color-line-strong); border-radius: var(--radius-md); padding: var(--space-4); }
+.judge-demo-kicker { margin: 0 0 var(--space-1); font-family: var(--font-display); font-size: var(--text-md); font-weight: 600; color: var(--color-ink); }
+.judge-demo-copy { margin: 0; font-size: var(--text-sm); color: var(--color-ink-2); }
+.judge-demo-headline { margin: 0 0 var(--space-3); font-family: var(--font-display); font-size: var(--text-lg); line-height: 1.25; color: var(--color-ink); }
+.judge-demo-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin: 0 0 var(--space-3); }
+.judge-demo-metrics div { min-width: 0; background: var(--color-paper); border: var(--rule) solid var(--color-line); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); }
+.judge-demo-metrics dt { font-size: var(--text-xs); color: var(--color-ink-3); }
+.judge-demo-metrics dd { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 600; color: var(--color-ink); overflow-wrap: anywhere; }
+.judge-demo-card.is-warn { border-color: var(--color-amber); background: var(--color-amber-wash); }
+.judge-demo-card.is-ok { border-color: var(--color-signal); background: var(--color-signal-wash); }
 .hero-card { margin: 0; background: var(--color-paper-2); border: var(--rule) solid var(--color-line-strong); border-radius: var(--radius-md); padding: var(--space-5); }
 .hero-bar { display: flex; height: 64px; border: var(--rule) solid var(--color-ink); border-radius: var(--radius-sm); overflow: hidden; background: var(--color-paper); }
 .hero-seg { min-width: 2px; flex-basis: 0; }

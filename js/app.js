@@ -364,12 +364,54 @@
     }
 
     function renderHero() {
-      const preset = E.getPreset(state.presetId);
-      const heroCfg = Object.assign({ maxNumSeqs: 256, maxNumBatchedTokens: 8192 }, preset.scenario);
+      const heroCfg = Object.assign({ maxNumSeqs: 256, maxNumBatchedTokens: 8192 }, state.scenario);
       const fp = E.computeModelFootprint(heroCfg);
       const model = E.getModel(heroCfg.modelId);
       setHtml('hero-hbm', R.renderHeroBar(fp));
-      setText('hero-caption', model.name + ', ' + E.PRECISIONS[heroCfg.weightPrecision].label + ' weights and ' + E.PRECISIONS[heroCfg.kvPrecision].label + ' KV, ' + (heroCfg.tp * heroCfg.pp) + ' x ' + E.GPUS[heroCfg.gpuId].short + ' per replica, ' + heroCfg.concurrentSeqs + ' sequences of ' + R.num(heroCfg.promptTokens + heroCfg.outputTokens) + ' tokens. Per GPU, computed by the engine when this preset is selected.');
+      setText('hero-caption', model.name + ', ' + E.PRECISIONS[heroCfg.weightPrecision].label + ' weights and ' + E.PRECISIONS[heroCfg.kvPrecision].label + ' KV, ' + (heroCfg.tp * heroCfg.pp) + ' x ' + E.GPUS[heroCfg.gpuId].short + ' per replica, ' + heroCfg.concurrentSeqs + ' sequences of ' + R.num(heroCfg.promptTokens + heroCfg.outputTokens) + ' tokens. Per GPU, computed by the engine from the live scenario.');
+    }
+
+    function judgeDemoMarkup(fp, metrics, cmp) {
+      const over = Math.max(0, fp.cfg.concurrentSeqs - fp.kv.maxSeqs);
+      const naive = cmp.naive.summary;
+      const pareto = cmp.pareto.summary;
+      const gain = naive.p50TtftMs > 0 ? (1 - pareto.p50TtftMs / naive.p50TtftMs) * 100 : 0;
+      const headline = fp.verdict === 'oom'
+        ? 'KV cliff reached. ' + R.num(over) + ' sequences have no room.'
+        : 'KV cliff avoided. ' + R.num(fp.kv.maxSeqs - fp.cfg.concurrentSeqs) + ' sequences of headroom remain.';
+      return '<p class="judge-demo-kicker">Live verdict</p>' +
+        '<p class="judge-demo-headline">' + headline + '</p>' +
+        '<dl class="judge-demo-metrics">' +
+        '<div><dt>Free HBM</dt><dd>' + R.num(fp.bytes.headroom / E.GIB, 2) + ' GiB</dd></div>' +
+        '<div><dt>KV cliff</dt><dd>' + R.num(fp.kv.maxSeqs) + ' fit, ' + R.num(over) + ' over</dd></div>' +
+        '<div><dt>Roofline TTFT</dt><dd>' + R.msStr(metrics.prefill.ttftMs) + '</dd></div>' +
+        '<div><dt>Router TTFT gain</dt><dd>' + R.num(gain, 1) + '% lower</dd></div>' +
+        '</dl>' +
+        '<p class="judge-demo-copy">Pareto routing cuts p50 TTFT from ' + R.msStr(naive.p50TtftMs) + ' to ' + R.msStr(pareto.p50TtftMs) + ' and removes ' + R.num(naive.kvPreemptions) + ' KV preemptions. The workbench now holds this exact scenario for inspection.</p>';
+    }
+
+    function runJudgeDemo() {
+      const preset = E.getPreset('code-audit-32k');
+      state.presetId = preset.id;
+      state.scenario = Object.assign({}, state.scenario, preset.scenario, {
+        concurrentSeqs: 64,
+        maxNumSeqs: 256,
+        maxNumBatchedTokens: 8192,
+        efficiency: { memory: 0.8, compute: 0.5, comm: 0.75 }
+      });
+      state.router.count = preset.workload.count;
+      state.router.sloTtftMs = preset.workload.sloTtftMs;
+      state.router.sloItlMs = preset.workload.sloItlMs;
+      fillScenarioOptions();
+      writeScenarioValues();
+      writeRouterValues();
+      renderPresets();
+      recomputeScenario();
+      recomputeRouter();
+      const card = $('judge-demo-card');
+      if (!card || !state.last.fp || !state.last.metrics || !state.last.cmp) return;
+      card.innerHTML = judgeDemoMarkup(state.last.fp, state.last.metrics, state.last.cmp);
+      card.setAttribute('class', 'judge-demo-card ' + (state.last.fp.verdict === 'oom' ? 'is-warn' : 'is-ok'));
     }
 
     /* ---------- presets ---------- */
@@ -593,6 +635,7 @@
       ['f-model', 'f-gpu', 'f-tp', 'f-pp', 'f-wprec', 'f-kvprec', 'f-prompt', 'f-output', 'f-conc', 'f-util', 'f-maxseqs', 'f-maxbt', 'f-effmem', 'f-effcomp'].forEach(function (id) {
         on(id, ['input', 'change'], function () { readScenario(id); recomputeScenario(); });
       });
+      on('judge-demo-btn', ['click'], runJudgeDemo);
       on('preset-row', ['click'], function (ev) {
         const btn = ev.target && ev.target.closest ? ev.target.closest('[data-preset]') : null;
         if (btn) applyPreset(btn.getAttribute('data-preset'));
@@ -742,7 +785,7 @@
       state: state, applyPreset: applyPreset, recomputeScenario: recomputeScenario, recomputeRouter: recomputeRouter,
       selectTab: selectTab, readScenario: readScenario, runProbe: runProbe, listModels: listModels, renderExport: renderExport,
       recomputeServing: recomputeServing, selectAuditTab: selectAuditTab, runSelfTests: runSelfTests,
-      verifyAudit: verifyAudit, applyHashBookmark: applyHashBookmark, scenarioLink: scenarioLink
+      verifyAudit: verifyAudit, applyHashBookmark: applyHashBookmark, scenarioLink: scenarioLink, runJudgeDemo: runJudgeDemo
     };
   }
 
