@@ -95,7 +95,7 @@ test('page declares language, viewport, description, canonical and a theme color
   assert.match(html, /<html lang="en">/);
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
   assert.match(html, /<meta name="description" content="[^"]{80,}"/);
-  assert.match(html, /<link rel="canonical" href="https:\/\/aariv\.me\/infergrid\/">/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/aariv\.xyz\/infergrid\/">/);
   assert.match(html, /<meta name="theme-color"/);
 });
 
