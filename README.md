@@ -1,5 +1,9 @@
 # InferGrid
 
+**[Open the live demo](https://aariv.xyz/infergrid/)** | [Watch the archived demo video](video/demo.mp4) | [View the share card](img/og.png)
+
+The archived video predates the latest repairs; `video/SUBMISSION.md` records that scope.
+
 A deterministic GPU memory and serving-capacity workbench. Architecture codenames identify reference shape fixtures, not published checkpoints. Hardware figures are fixed reference specifications; hourly rates and efficiency factors are illustrative inputs. No measured cluster benchmark is claimed.
 
 ## Workbench
